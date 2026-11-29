@@ -11,7 +11,7 @@ if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-service-role-key";
 }
 
-import { GET as staffDashboardRoute } from "@/app/api/v1/staff/dashboard/route";
+import { handleGet as staffDashboardRoute } from "@/app/api/v1/staff/dashboard/handler";
 import type { AuthClientLike, SessionDependencies } from "@/lib/auth/session";
 import type { AuthUserRepository, SupabaseAuthIdentity } from "@/lib/auth/types";
 import type { BookingRepository, StaffBookingView } from "@/lib/bookings/booking-service";

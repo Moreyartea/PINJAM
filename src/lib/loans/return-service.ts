@@ -258,6 +258,10 @@ export function createSupabaseReturnRepository(): ReturnRepository {
         return result;
       }
 
+      if (error && ["55P03", "40P01", "40001"].includes(error.code)) {
+        // PostgreSQL rejected/aborted the RPC transaction, not an ambiguous transport failure.
+        throw new ReturnRollbackError({status:409,code:"TRANSACTION_CONFLICT",message:"Resource sedang diproses transaksi lain. Periksa status sebelum mencoba kembali."});
+      }
       if (error && error.code === "P0001") {
         const msg = error.message;
         if (msg.includes("PINJAM_ERR:QR_PAYLOAD_REQUIRED")) {

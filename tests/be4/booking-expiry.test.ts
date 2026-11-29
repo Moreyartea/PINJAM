@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
-import { handlePost } from "@/app/api/v1/cron/booking-expiry/route";
+import { handlePost } from "@/app/api/v1/cron/booking-expiry/handler";
 import {
   createBookingExpiryRepository,
   expireBookingBatch,
@@ -227,7 +227,7 @@ import {
   createBookingMidnightRepository,
   type BookingMidnightResult,
 } from "@/lib/bookings/booking-midnight-service";
-import { handlePost as midnightPost } from "@/app/api/v1/cron/booking-midnight/route";
+import { handlePost as midnightPost } from "@/app/api/v1/cron/booking-midnight/handler";
 const midnight: BookingMidnightResult = {
   cancelled: 1,
   checked_available: 0,

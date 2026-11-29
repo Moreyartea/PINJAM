@@ -11,7 +11,7 @@ if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-service-role-key";
 }
 
-import { GET as komtingDashboardRoute } from "@/app/api/v1/komting/dashboard/route";
+import { handleGet as komtingDashboardRoute } from "@/app/api/v1/komting/dashboard/handler";
 import { AuthError } from "@/lib/auth/errors";
 import type { AuthClientLike, SessionDependencies } from "@/lib/auth/session";
 import type { AuthUserRepository, SupabaseAuthIdentity } from "@/lib/auth/types";
