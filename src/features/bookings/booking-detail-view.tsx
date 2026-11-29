@@ -65,7 +65,7 @@ export function BookingDetailView({ bookingId }: { bookingId: string }) {
     { enabled: Boolean(booking?.projector_id) }
   );
 
-  const shouldFetchQr = booking?.status === "CONFIRMED" || booking?.status === "FULFILLED";
+  const shouldFetchQr = booking?.status === "CONFIRMED";
 
   const {
     data: qrData,
@@ -267,15 +267,45 @@ export function BookingDetailView({ bookingId }: { bookingId: string }) {
           </CardFooter>
         </Card>
 
-        <BookingQrCard
-          bookingCode={booking.booking_code}
-          bookingStatus={booking.status}
-          qrPayload={qrData?.qr_payload ?? null}
-          expiresAt={qrData?.expires_at ?? null}
-          loading={qrLoading}
-          errorMessage={qrError?.message}
-          onRefreshQr={reloadQr}
-        />
+        {booking.status === "FULFILLED" ? (
+          <Card tone="subtle">
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <Badge tone="primary">Pickup Selesai</Badge>
+                <StatusBadge status={booking.status} />
+              </div>
+              <CardTitle className="mt-3">Unit Sedang Dalam Peminjaman</CardTitle>
+              <CardDescription>
+                Pengambilan unit proyektor telah dikonfirmasi oleh petugas operasional.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <Alert tone="info" title="Tiket Pickup Telah Digunakan">
+                Tiket QR pickup untuk booking ini telah berhasil diproses. Sesuai aturan sistem,
+                tiket pickup tidak dapat digunakan kembali. Untuk mengembalikan unit proyektor,
+                silakan buka menu <strong>Riwayat Peminjaman</strong> dan pilih peminjaman aktif untuk
+                menerbitkan <strong>QR Return</strong>.
+              </Alert>
+            </CardContent>
+            <CardFooter>
+              <Link href="/komting/loans">
+                <Button variant="primary" size="sm">
+                  Buka Riwayat Peminjaman &amp; Ajukan Return
+                </Button>
+              </Link>
+            </CardFooter>
+          </Card>
+        ) : (
+          <BookingQrCard
+            bookingCode={booking.booking_code}
+            bookingStatus={booking.status}
+            qrPayload={qrData?.qr_payload ?? null}
+            expiresAt={qrData?.expires_at ?? null}
+            loading={qrLoading}
+            errorMessage={qrError?.message}
+            onRefreshQr={reloadQr}
+          />
+        )}
       </div>
 
       <ConfirmDialog

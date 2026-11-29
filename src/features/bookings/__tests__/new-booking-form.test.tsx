@@ -143,7 +143,30 @@ describe("NewBookingForm", () => {
     await user.selectOptions(screen.getByLabelText(/Tanggal Booking/i), tomorrow);
 
     expect(await screen.findByText("Booking besok bersifat bersyarat.")).toBeInTheDocument();
-    expect(screen.getByText(/16:30 WIB/)).toBeInTheDocument();
+    expect(screen.getAllByText(/16:30 WIB/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("adapts default start time and return time dynamically and auto-advances return time", async () => {
+    render(<NewBookingForm />);
+
+    expect(await screen.findByText("Formulir Booking")).toBeInTheDocument();
+
+    const startInput = screen.getByLabelText(/Waktu Mulai/i) as HTMLInputElement;
+    const returnInput = screen.getByLabelText(/Estimasi Kembali/i) as HTMLInputElement;
+
+    // Both inputs should have initial valid values
+    expect(startInput.value).toMatch(/^([01]\d|2[0-3]):([0-5]\d)$/);
+    expect(returnInput.value).toMatch(/^([01]\d|2[0-3]):([0-5]\d)$/);
+
+    // If start time is adjusted to 14:00, return time should be adjusted to be after 14:00
+    await waitFor(() => {
+      fireEvent.change(startInput, { target: { value: "14:00" } });
+    });
+    expect(startInput.value).toBe("14:00");
+    // Return time should automatically be >= 14:00 (specifically 16:00 or closes_at)
+    const returnParts = returnInput.value.split(":").map(Number);
+    const returnMins = (returnParts[0] ?? 0) * 60 + (returnParts[1] ?? 0);
+    expect(returnMins).toBeGreaterThan(14 * 60);
   });
 
   it("prevents double-submit and reuses Idempotency-Key for identical retries while rotating on edits", async () => {

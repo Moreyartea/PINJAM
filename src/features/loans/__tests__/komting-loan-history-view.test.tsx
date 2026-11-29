@@ -6,12 +6,14 @@ import { KomtingLoanHistoryView } from "@/features/loans/komting-loan-history-vi
 
 const listKomtingLoansMock = vi.fn();
 const listProjectorsMock = vi.fn();
+const initiateReturnMock = vi.fn();
 
 vi.mock("@/services", () => ({
   isMockMode: true,
   services: {
     loan: {
       listKomtingLoans: (...args: unknown[]) => listKomtingLoansMock(...args),
+      initiateReturn: (...args: unknown[]) => initiateReturnMock(...args),
     },
     projector: {
       listProjectors: (...args: unknown[]) => listProjectorsMock(...args),
@@ -111,5 +113,101 @@ describe("KomtingLoanHistoryView", () => {
 
     render(<KomtingLoanHistoryView />);
     expect(await screen.findByText("Gagal Memuat Riwayat Peminjaman")).toBeInTheDocument();
+  });
+
+  it("initiates return for active loan, renders return QR dialog, and allows refreshing QR", async () => {
+    const user = userEvent.setup();
+    listKomtingLoansMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: "loan_active_1",
+          booking_id: "bkg_active_1",
+          projector_id: "prj_1",
+          komting_id: "u1",
+          status: "ACTIVE",
+          picked_up_at: "2026-11-26T02:00:00Z",
+          returned_at: null,
+          return_condition: null,
+        },
+      ],
+      meta: {
+        request_id: "req_act",
+        pagination: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+      },
+    });
+
+    initiateReturnMock.mockResolvedValueOnce({
+      data: {
+        loan_id: "loan_active_1",
+        booking_id: "bkg_active_1",
+        qr_payload: "return_opaque_token_abc_999",
+        expires_at: "2026-11-26T02:30:00Z",
+      },
+      meta: { request_id: "req_init_ret" },
+    });
+
+    render(<KomtingLoanHistoryView />);
+
+    expect(await screen.findByText("loan_active_1")).toBeInTheDocument();
+    const returnBtn = screen.getByRole("button", {
+      name: /Ajukan Pengembalian \(Tampilkan QR Return\)/i,
+    });
+    expect(returnBtn).toBeInTheDocument();
+
+    await user.click(returnBtn);
+
+    expect(initiateReturnMock).toHaveBeenCalledWith("loan_active_1");
+    expect(
+      await screen.findByRole("heading", { name: "QR Pengembalian Proyektor (Return)" })
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByLabelText("QR Code Return untuk loan loan_active_1")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Petugas operasional akan memindai QR ini untuk membuka formulir inspeksi/i)
+    ).toBeInTheDocument();
+
+    // Close modal
+    await user.click(screen.getByRole("button", { name: "Tutup" }));
+    expect(
+      screen.queryByRole("heading", { name: "QR Pengembalian Proyektor (Return)" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("handles error during return initiation and permits retry", async () => {
+    const user = userEvent.setup();
+    listKomtingLoansMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: "loan_active_fail",
+          booking_id: "bkg_act_2",
+          projector_id: "prj_1",
+          komting_id: "u1",
+          status: "ACTIVE",
+          picked_up_at: "2026-11-26T02:00:00Z",
+          returned_at: null,
+          return_condition: null,
+        },
+      ],
+      meta: {
+        request_id: "req_f",
+        pagination: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+      },
+    });
+
+    initiateReturnMock.mockRejectedValueOnce(
+      new Error("Loan sudah dalam proses pengembalian.")
+    );
+
+    render(<KomtingLoanHistoryView />);
+
+    const returnBtn = await screen.findByRole("button", {
+      name: /Ajukan Pengembalian \(Tampilkan QR Return\)/i,
+    });
+    await user.click(returnBtn);
+
+    expect(await screen.findByText("Gagal Mengajukan Pengembalian")).toBeInTheDocument();
+    expect(screen.getByText("Loan sudah dalam proses pengembalian.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Coba Lagi" })).toBeInTheDocument();
   });
 });

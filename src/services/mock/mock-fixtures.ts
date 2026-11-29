@@ -184,6 +184,9 @@ export const MOCK_SIMULATION_ADMIN_PENDING_NEW: KomtingApplication = {
   submitted_at: "2026-11-26T08:30:00Z",
   admin_note: null,
   rejection_reason: null,
+  has_identity_photo: true,
+  identity_photo_signed_url: "https://images.unsplash.com/photo-1544717305-2782549b5136?w=600&auto=format&fit=crop&q=80",
+  identity_photo_url: "https://images.unsplash.com/photo-1544717305-2782549b5136?w=600&auto=format&fit=crop&q=80",
 };
 
 export const MOCK_SIMULATION_BOOKINGS: Booking[] = [

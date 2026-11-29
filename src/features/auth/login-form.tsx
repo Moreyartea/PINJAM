@@ -17,7 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { normalizeUnknownError } from "@/lib/api/errors";
 import { useAuth } from "@/lib/auth/auth-context";
-import { getDefaultRouteForRole, sanitizeInternalRedirect } from "@/lib/auth/navigation";
+import { resolvePostLoginRedirect } from "@/lib/auth/navigation";
 import { validateLoginForm, type LoginValidationErrors } from "@/lib/validation/auth";
 import { isMockMode } from "@/services";
 
@@ -40,8 +40,6 @@ export function LoginForm() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const nextPath = sanitizeInternalRedirect(searchParams.get("next"));
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     clearError();
@@ -60,11 +58,11 @@ export function LoginForm() {
         password,
       });
 
-      const target =
-        nextPath ??
-        (profile.role === "KOMTING" && profile.account_status === "PENDING_VERIFICATION"
-          ? "/application/status"
-          : getDefaultRouteForRole(profile.role));
+      const target = resolvePostLoginRedirect(
+        profile.role,
+        searchParams.get("next"),
+        profile.account_status
+      );
 
       router.replace(target);
     } catch (err) {

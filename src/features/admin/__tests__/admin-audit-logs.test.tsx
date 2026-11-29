@@ -185,6 +185,43 @@ describe("AdminAuditLogsListView", () => {
       });
     });
   });
+
+  it("supports filtering by RETURN_INSPECTION and KOMTING_ASSIGNMENT options", async () => {
+    const user = userEvent.setup();
+    listAuditLogsMock.mockResolvedValue({
+      data: [],
+      meta: {
+        request_id: "req_filter_ext",
+        pagination: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
+      },
+    });
+
+    render(<AdminAuditLogsListView />);
+
+    const select = screen.getByLabelText("Tipe Entitas (Server)");
+
+    // Test RETURN_INSPECTION option (label: Pemeriksaan Pengembalian)
+    await user.selectOptions(select, "RETURN_INSPECTION");
+    await waitFor(() => {
+      expect(listAuditLogsMock).toHaveBeenLastCalledWith({
+        page: 1,
+        page_size: 20,
+        entity_type: "RETURN_INSPECTION",
+        entity_id: undefined,
+      });
+    });
+
+    // Test KOMTING_ASSIGNMENT option (label: Assignment Komting)
+    await user.selectOptions(select, "KOMTING_ASSIGNMENT");
+    await waitFor(() => {
+      expect(listAuditLogsMock).toHaveBeenLastCalledWith({
+        page: 1,
+        page_size: 20,
+        entity_type: "KOMTING_ASSIGNMENT",
+        entity_id: undefined,
+      });
+    });
+  });
 });
 
 describe("AdminAuditLogDetailView", () => {

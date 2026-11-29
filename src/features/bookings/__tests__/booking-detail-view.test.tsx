@@ -153,4 +153,40 @@ describe("BookingDetailView", () => {
     });
     expect(await screen.findByText("Dibatalkan")).toBeInTheDocument();
   });
+
+  it("does not fetch pickup QR and displays loan redirect card when booking is FULFILLED", async () => {
+    getKomtingBookingMock.mockResolvedValueOnce({
+      data: {
+        id: "bkg_fulfilled_1",
+        booking_code: "BKG-20261127-888",
+        komting_id: "u1",
+        projector_id: "prj_1",
+        booking_date: "2026-11-27",
+        start_time: "09:00:00",
+        estimated_return_at: "2026-11-27T04:00:00Z",
+        status: "FULFILLED",
+        pickup_window: {
+          opens_at: "2026-11-27T01:30:00Z",
+          closes_at: "2026-11-27T02:15:00Z",
+        },
+        created_at: "2026-11-26T10:00:00Z",
+      },
+      meta: { request_id: "req_fulfilled" },
+    });
+
+    render(<BookingDetailView bookingId="bkg_fulfilled_1" />);
+
+    expect(await screen.findByText("Booking BKG-20261127-888")).toBeInTheDocument();
+    expect(screen.getByText("Pickup Selesai")).toBeInTheDocument();
+    expect(screen.getByText("Unit Sedang Dalam Peminjaman")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Tiket QR pickup untuk booking ini telah berhasil diproses/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Buka Riwayat Peminjaman & Ajukan Return/i })
+    ).toBeInTheDocument();
+
+    // Verify pickup QR was NOT fetched
+    expect(getBookingQrMock).not.toHaveBeenCalled();
+  });
 });

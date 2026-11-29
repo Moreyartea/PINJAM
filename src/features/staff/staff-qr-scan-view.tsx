@@ -26,6 +26,19 @@ interface BarcodeDetectorLike {
   detect(source: HTMLVideoElement): Promise<Array<{ rawValue?: string }>>;
 }
 
+function safePlayVideo(video: HTMLVideoElement): Promise<void> | void {
+  try {
+    const playPromise = video.play();
+    if (playPromise !== undefined && typeof playPromise.catch === "function") {
+      return playPromise.catch((err: unknown) => {
+        console.warn("Video playback interrupted or rejected:", err);
+      });
+    }
+  } catch (err) {
+    console.warn("Synchronous video playback error:", err);
+  }
+}
+
 const MAX_ACTIVE_LOAN_LOOKUP_PAGES = 10;
 
 async function findActiveLoanByBookingId(bookingId: string): Promise<Loan | null> {
@@ -76,6 +89,9 @@ export function StaffQrScanView() {
       }
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setCameraActive(false);
   }, []);
 
@@ -84,6 +100,29 @@ export function StaffQrScanView() {
       stopCamera();
     };
   }, [stopCamera]);
+
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current) {
+      const video = videoRef.current;
+      if (video.srcObject !== streamRef.current) {
+        video.srcObject = streamRef.current;
+      }
+      safePlayVideo(video);
+    }
+  }, [cameraActive]);
+
+  const handleActionChange = useCallback(
+    (newAction: QRActionType) => {
+      if (action !== newAction) {
+        stopCamera();
+        setAction(newAction);
+        setValidationResult(null);
+        setMatchedLoan(null);
+        setValidationError(null);
+      }
+    },
+    [action, stopCamera]
+  );
 
   const validateToken = useCallback(async (rawToken: string, targetAction: QRActionType) => {
     if (validatingRef.current) return;
@@ -152,15 +191,9 @@ export function StaffQrScanView() {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
+        video: { facingMode: { ideal: "environment" } },
       });
       streamRef.current = stream;
-      setCameraActive(true);
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
-      }
 
       const BarcodeDetectorCtor = (
         window as unknown as {
@@ -169,10 +202,18 @@ export function StaffQrScanView() {
       ).BarcodeDetector;
 
       if (!BarcodeDetectorCtor) {
+        stopCamera();
         setCameraError(
-          "Kamera aktif, tetapi browser belum mendukung pemindaian QR otomatis. Masukkan token secara manual."
+          "Kamera aktif, tetapi browser belum mendukung pemindaian QR otomatis (BarcodeDetector API). Masukkan token secara manual."
         );
         return;
+      }
+
+      setCameraActive(true);
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        safePlayVideo(videoRef.current);
       }
 
       const detector = new BarcodeDetectorCtor({ formats: ["qr_code"] });
@@ -201,6 +242,14 @@ export function StaffQrScanView() {
       } else if (errorName === "NotFoundError" || errorName === "DevicesNotFoundError") {
         setCameraError(
           "Perangkat kamera tidak ditemukan pada perangkat ini. Gunakan input token manual."
+        );
+      } else if (errorName === "NotReadableError") {
+        setCameraError(
+          "Kamera sedang digunakan oleh aplikasi lain atau tidak dapat diakses (NotReadableError). Gunakan input token manual."
+        );
+      } else if (errorName === "OverconstrainedError") {
+        setCameraError(
+          "Kamera tidak memenuhi persyaratan yang diminta (OverconstrainedError). Gunakan input token manual."
         );
       } else {
         setCameraError(`Gagal mengakses kamera (${errorMessage}). Gunakan input token manual.`);
@@ -235,12 +284,7 @@ export function StaffQrScanView() {
                 type="button"
                 variant={action === "PICKUP" ? "primary" : "outline"}
                 size="sm"
-                onClick={() => {
-                  setAction("PICKUP");
-                  setValidationResult(null);
-                  setMatchedLoan(null);
-                  setValidationError(null);
-                }}
+                onClick={() => handleActionChange("PICKUP")}
               >
                 PICKUP (Pengambilan)
               </Button>
@@ -248,12 +292,7 @@ export function StaffQrScanView() {
                 type="button"
                 variant={action === "RETURN" ? "primary" : "outline"}
                 size="sm"
-                onClick={() => {
-                  setAction("RETURN");
-                  setValidationResult(null);
-                  setMatchedLoan(null);
-                  setValidationError(null);
-                }}
+                onClick={() => handleActionChange("RETURN")}
               >
                 RETURN (Pengembalian)
               </Button>
@@ -279,7 +318,19 @@ export function StaffQrScanView() {
 
             {cameraActive && (
               <div className="nb-border rounded-[var(--radius-sm)] overflow-hidden bg-black">
-                <video ref={videoRef} playsInline muted className="w-full max-h-64 object-cover" />
+                <video
+                  data-testid="qr-video-preview"
+                  ref={(el) => {
+                    videoRef.current = el;
+                    if (el && streamRef.current && el.srcObject !== streamRef.current) {
+                      el.srcObject = streamRef.current;
+                      safePlayVideo(el);
+                    }
+                  }}
+                  playsInline
+                  muted
+                  className="w-full max-h-64 object-cover"
+                />
               </div>
             )}
 

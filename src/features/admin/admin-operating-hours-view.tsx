@@ -65,8 +65,9 @@ export function AdminOperatingHoursView() {
 
   const opensAt = draftOpensAt ?? toTimeInputValue(snapshot?.opens_at);
   const closesAt = draftClosesAt ?? toTimeInputValue(snapshot?.closes_at);
-  const adminEarlyOpenAt = draftEarlyOpenAt ?? "";
-  const note = draftNote ?? "";
+  const adminEarlyOpenAt =
+    draftEarlyOpenAt ?? toTimeInputValue(snapshot?.admin_early_open_at);
+  const note = draftNote ?? (snapshot?.note ?? "");
 
   const handleDateChange = (nextDate: string) => {
     setSelectedDate(nextDate);
@@ -274,6 +275,24 @@ export function AdminOperatingHoursView() {
                     </dt>
                     <dd className="font-mono font-bold text-right">
                       {formatLocalTime(snapshot.configured_open_at)}
+                    </dd>
+                  </div>
+                )}
+                {snapshot.admin_early_open_at && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="font-semibold text-[var(--color-muted)]">
+                      Pembukaan Awal Khusus ADMIN
+                    </dt>
+                    <dd className="font-mono font-bold text-right">
+                      {formatLocalTime(snapshot.admin_early_open_at)}
+                    </dd>
+                  </div>
+                )}
+                {snapshot.note && (
+                  <div className="flex flex-col gap-1 pt-2 border-t border-[var(--color-border)]">
+                    <dt className="font-semibold text-[var(--color-muted)]">Catatan Operasional</dt>
+                    <dd className="text-xs text-[var(--color-fg)] bg-[var(--color-surface-subtle)] p-2 rounded-[var(--radius-sm)] italic">
+                      &quot;{snapshot.note}&quot;
                     </dd>
                   </div>
                 )}

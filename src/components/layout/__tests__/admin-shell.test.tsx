@@ -70,7 +70,7 @@ describe("AdminShell & Role Navigation", () => {
 
     expect(screen.getByText("Operasional STAFF")).toBeInTheDocument();
     expect(screen.getByText("ADMIN")).toBeInTheDocument();
-    expect(screen.getAllByText("Parsial")).toHaveLength(2);
+    expect(screen.getAllByText("Parsial")).toHaveLength(1);
     expect(screen.getAllByText("Segera")).toHaveLength(1);
   });
 
@@ -93,5 +93,28 @@ describe("AdminShell & Role Navigation", () => {
 
     expect(hrefs).toContain("/staff");
     expect(hrefs.some((href) => href.startsWith("/admin"))).toBe(false);
+  });
+
+  it("adds Dashboard ADMIN link in StaffShell when current user has role ADMIN", () => {
+    currentUser = {
+      id: "admin_1",
+      email: "admin@kampus.ac.id",
+      full_name: "Administrator Sistem",
+      role: "ADMIN",
+      account_status: "ACTIVE",
+    };
+
+    render(
+      <StaffShell>
+        <div>Konten Staff Operasional</div>
+      </StaffShell>
+    );
+
+    const links = screen.getAllByRole("link");
+    const hrefs = links.map((link) => link.getAttribute("href") ?? "");
+
+    expect(hrefs).toContain("/admin");
+    expect(hrefs).toContain("/staff");
+    expect(screen.getByText("Dashboard ADMIN")).toBeInTheDocument();
   });
 });

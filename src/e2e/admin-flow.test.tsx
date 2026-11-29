@@ -16,10 +16,13 @@ const pushMock = vi.fn();
 const replaceMock = vi.fn();
 
 const getStaffDashboardMock = vi.fn();
+const listStaffMock = vi.fn();
+const listStaffProvisioningMock = vi.fn();
 const listAdminApplicationsMock = vi.fn();
 const getAdminApplicationMock = vi.fn();
 const approveApplicationMock = vi.fn();
 const rejectApplicationMock = vi.fn();
+const listAssignmentsMock = vi.fn();
 const listProjectorsMock = vi.fn();
 const createProjectorMock = vi.fn();
 const getOperatingHoursMock = vi.fn();
@@ -59,12 +62,15 @@ vi.mock("@/services", () => ({
   services: {
     admin: {
       getStaffDashboard: (...args: unknown[]) => getStaffDashboardMock(...args),
+      listStaff: (...args: unknown[]) => listStaffMock(...args),
+      listStaffProvisioning: (...args: unknown[]) => listStaffProvisioningMock(...args),
     },
     application: {
       listAdminApplications: (...args: unknown[]) => listAdminApplicationsMock(...args),
       getAdminApplication: (...args: unknown[]) => getAdminApplicationMock(...args),
       approveApplication: (...args: unknown[]) => approveApplicationMock(...args),
       rejectApplication: (...args: unknown[]) => rejectApplicationMock(...args),
+      listAssignments: (...args: unknown[]) => listAssignmentsMock(...args),
     },
     projector: {
       listProjectors: (...args: unknown[]) => listProjectorsMock(...args),
@@ -100,6 +106,7 @@ vi.mock("@/services", () => ({
 describe("E2E Skenario ADMIN", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listStaffProvisioningMock.mockResolvedValue({ data: [], meta: { request_id: "req_ops" } });
   });
 
   describe("A. Admin Dashboard", () => {
@@ -390,33 +397,63 @@ describe("E2E Skenario ADMIN", () => {
     });
   });
 
-  describe("F. Transparency of Contract Gaps", () => {
-    it("displays honest contract gap notice for staff management without fictitious calls", async () => {
-      getMeMock.mockResolvedValue({
-        data: {
-          id: "usr_admin_01",
-          email: "admin@simulasi.local",
-          full_name: "Simulasi Administrator",
-          role: "ADMIN",
-          account_status: "ACTIVE",
+  describe("F. Staff & Assignment Management", () => {
+    it("renders staff management view and lists staff accounts", async () => {
+      listStaffMock.mockResolvedValue({
+        data: [
+          {
+            id: "staff-1",
+            full_name: "Petugas Lab",
+            email: "staff@example.test",
+            role: "STAFF",
+            account_status: "ACTIVE",
+            created_at: "2026-11-28T00:00:00Z",
+            updated_at: "2026-11-28T00:00:00Z",
+          },
+        ],
+        meta: {
+          request_id: "req_staff",
+          pagination: { page: 1, page_size: 20, total_items: 1, total_pages: 1 },
         },
       });
 
       render(<AdminStaffManagementView />);
 
-      expect(await screen.findByText(/Pengelolaan Akun Pengguna & STAFF/i)).toBeInTheDocument();
-      expect(
-        screen.getByText(/Endpoint Manajemen Akun STAFF Belum Tersedia di API Contract/i)
-      ).toBeInTheDocument();
+      expect(await screen.findByText("Petugas Lab")).toBeInTheDocument();
+      expect(screen.getByRole("table", { name: "Daftar akun STAFF" })).toBeInTheDocument();
+      expect(screen.getByText("staff@example.test")).toBeInTheDocument();
     });
 
-    it("displays honest contract gap notice for assignments without fictitious calls", async () => {
+    it("renders assignment management view and lists komting assignments", async () => {
+      listAssignmentsMock.mockResolvedValue({
+        data: [
+          {
+            id: "assign-1",
+            user_id: "user-1",
+            user_name: "Keegan Mahasiswa",
+            user_email: "keegan@student.unhas.ac.id",
+            student_id: "D121211001",
+            class_name: "IF-01",
+            status: "ACTIVE",
+            started_at: "2026-11-20T09:00:00Z",
+            ended_at: null,
+            end_reason: null,
+            active_loans_count: 1,
+            active_bookings_count: 0,
+            created_at: "2026-11-20T09:00:00Z",
+          },
+        ],
+        meta: {
+          request_id: "req_assign",
+          pagination: { page: 1, page_size: 10, total_items: 1, total_pages: 1 },
+        },
+      });
+
       render(<AdminAssignmentsView />);
 
-      expect(await screen.findByText("Manajemen Assignment Komting")).toBeInTheDocument();
-      expect(
-        screen.getByText(/Daftar & Detail Assignment Komting Belum Tersedia di API Contract/i)
-      ).toBeInTheDocument();
+      expect(await screen.findByText("Keegan Mahasiswa")).toBeInTheDocument();
+      expect(screen.getByText("D121211001")).toBeInTheDocument();
+      expect(screen.getByText("IF-01")).toBeInTheDocument();
     });
   });
 });

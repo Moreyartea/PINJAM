@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import QRCode from "qrcode";
 import { Alert } from "@/components/feedback/alert";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorState } from "@/components/feedback/error-state";
@@ -9,13 +10,27 @@ import { LoadingState } from "@/components/feedback/loading-state";
 import { PageHeader } from "@/components/layout/app-shell";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { useAsyncQuery } from "@/hooks/use-async-query";
 import type { ApiListResponse } from "@/lib/api/types";
 import { formatJakartaDateTime } from "@/lib/utils/date";
 import { isMockMode, services } from "@/services";
-import type { Loan, LoanStatus, Projector } from "@/types/domain";
+import type {
+  KomtingReturnInitiationResult,
+  Loan,
+  LoanStatus,
+  Projector,
+} from "@/types/domain";
 
 type LoanStatusFilter = "ALL" | LoanStatus;
 
@@ -28,6 +43,14 @@ const LOAN_STATUS_OPTIONS = [
 export function KomtingLoanHistoryView() {
   const [statusFilter, setStatusFilter] = useState<LoanStatusFilter>("ALL");
   const [page, setPage] = useState(1);
+
+  // Return QR state
+  const [selectedLoanForReturn, setSelectedLoanForReturn] = useState<Loan | null>(null);
+  const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
+  const [initiatingReturn, setInitiatingReturn] = useState(false);
+  const [returnResult, setReturnResult] = useState<KomtingReturnInitiationResult | null>(null);
+  const [returnError, setReturnError] = useState<string | null>(null);
+  const [returnQrSvg, setReturnQrSvg] = useState<string | null>(null);
 
   const { data, loading, error, reload } = useAsyncQuery<ApiListResponse<Loan>>(
     () =>
@@ -51,6 +74,38 @@ export function KomtingLoanHistoryView() {
     }
     return map;
   }, [projectorsRes]);
+
+  const handleOpenReturnModal = async (loan: Loan) => {
+    setSelectedLoanForReturn(loan);
+    setIsReturnModalOpen(true);
+    setInitiatingReturn(true);
+    setReturnError(null);
+    setReturnResult(null);
+    setReturnQrSvg(null);
+
+    try {
+      const res = await services.loan.initiateReturn(loan.id);
+      setReturnResult(res.data);
+      const svg = await QRCode.toString(res.data.qr_payload, {
+        type: "svg",
+        margin: 2,
+        width: 220,
+        color: {
+          dark: "#171717",
+          light: "#ffffff",
+        },
+      });
+      setReturnQrSvg(svg);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Gagal memproses permohonan pengembalian proyektor.";
+      setReturnError(message);
+    } finally {
+      setInitiatingReturn(false);
+    }
+  };
 
   const loans = data?.data ?? [];
   const pagination = data?.meta.pagination ?? null;
@@ -184,6 +239,19 @@ export function KomtingLoanHistoryView() {
                       )}
                     </div>
                   </CardContent>
+
+                  {loan.status === "ACTIVE" && (
+                    <CardFooter className="pt-3 border-t border-[var(--border-color)]">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        fullWidth
+                        onClick={() => handleOpenReturnModal(loan)}
+                      >
+                        Ajukan Pengembalian (Tampilkan QR Return)
+                      </Button>
+                    </CardFooter>
+                  )}
                 </Card>
               );
             })}
@@ -217,6 +285,105 @@ export function KomtingLoanHistoryView() {
           )}
         </>
       )}
+
+      <Dialog
+        open={isReturnModalOpen}
+        onClose={() => {
+          if (!initiatingReturn) {
+            setIsReturnModalOpen(false);
+          }
+        }}
+        title="QR Pengembalian Proyektor (Return)"
+        description="Tunjukkan tiket QR ini kepada petugas di meja layanan saat mengembalikan unit."
+        footer={
+          <Button
+            variant="outline"
+            onClick={() => setIsReturnModalOpen(false)}
+            disabled={initiatingReturn}
+          >
+            Tutup
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          {selectedLoanForReturn && (
+            <div className="p-3 bg-[var(--color-bg)] rounded-[var(--radius-sm)] nb-border text-sm space-y-1">
+              <div className="flex justify-between">
+                <span className="font-semibold text-[var(--color-muted)]">Unit:</span>
+                <span className="font-bold text-right">
+                  {projectorLookup.get(selectedLoanForReturn.projector_id)?.name ??
+                    selectedLoanForReturn.projector_id}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-semibold text-[var(--color-muted)]">ID Booking:</span>
+                <span className="font-mono text-right">{selectedLoanForReturn.booking_id}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-semibold text-[var(--color-muted)]">ID Loan:</span>
+                <span className="font-mono text-right">{selectedLoanForReturn.id}</span>
+              </div>
+            </div>
+          )}
+
+          {initiatingReturn && (
+            <div className="flex flex-col items-center justify-center py-8 space-y-3">
+              <Spinner size="lg" />
+              <p className="text-sm font-semibold text-[var(--color-muted)]">
+                Menerbitkan token QR pengembalian dari server...
+              </p>
+            </div>
+          )}
+
+          {!initiatingReturn && returnError && (
+            <div className="space-y-3">
+              <Alert tone="danger" title="Gagal Mengajukan Pengembalian">
+                {returnError}
+              </Alert>
+              <Button
+                variant="outline"
+                size="sm"
+                fullWidth
+                onClick={() => selectedLoanForReturn && handleOpenReturnModal(selectedLoanForReturn)}
+              >
+                Coba Lagi
+              </Button>
+            </div>
+          )}
+
+          {!initiatingReturn && !returnError && returnResult && returnQrSvg && (
+            <div className="space-y-4">
+              <div className="flex flex-col items-center justify-center p-4 bg-white rounded-[var(--radius-md)] border-2 border-[var(--border-color)]">
+                <div
+                  className="w-[220px] h-[220px]"
+                  dangerouslySetInnerHTML={{ __html: returnQrSvg }}
+                  aria-label={`QR Code Return untuk loan ${returnResult.loan_id}`}
+                />
+                <p className="mt-2 text-xs font-mono text-zinc-600">
+                  Berlaku hingga: {formatJakartaDateTime(returnResult.expires_at)}
+                </p>
+              </div>
+
+              <Alert tone="info" title="Instruksi Pengembalian">
+                Petugas operasional akan memindai QR ini untuk membuka formulir inspeksi kondisi
+                dan mencatat pengembalian proyektor secara resmi.
+              </Alert>
+
+              <div className="flex justify-end">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    selectedLoanForReturn && handleOpenReturnModal(selectedLoanForReturn)
+                  }
+                >
+                  Perbarui QR Return
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Dialog>
     </div>
   );
 }

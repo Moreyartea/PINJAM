@@ -119,4 +119,87 @@ describe("LoginForm", () => {
       expect(replaceMock).toHaveBeenCalledWith("/application/status");
     });
   });
+
+  it("redirects ADMIN to /admin even if next=/staff was present from expired session", async () => {
+    const user = userEvent.setup();
+    mockSearchNext = "/staff";
+    signInMock.mockResolvedValueOnce({
+      id: "admin_1",
+      email: "admin@kampus.ac.id",
+      full_name: "Admin",
+      role: "ADMIN",
+      account_status: "ACTIVE",
+    });
+
+    render(<LoginForm />);
+    await user.type(screen.getByLabelText(/Email/i), "admin@kampus.ac.id");
+    await user.type(screen.getByLabelText(/Password/i), "validpass");
+    await user.click(screen.getByRole("button", { name: "Masuk" }));
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/admin");
+    });
+  });
+
+  it("honors authorized deep-link next=/staff/scan for ADMIN", async () => {
+    const user = userEvent.setup();
+    mockSearchNext = "/staff/scan";
+    signInMock.mockResolvedValueOnce({
+      id: "admin_1",
+      email: "admin@kampus.ac.id",
+      full_name: "Admin",
+      role: "ADMIN",
+      account_status: "ACTIVE",
+    });
+
+    render(<LoginForm />);
+    await user.type(screen.getByLabelText(/Email/i), "admin@kampus.ac.id");
+    await user.type(screen.getByLabelText(/Password/i), "validpass");
+    await user.click(screen.getByRole("button", { name: "Masuk" }));
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/staff/scan");
+    });
+  });
+
+  it("redirects STAFF to /staff on normal login", async () => {
+    const user = userEvent.setup();
+    signInMock.mockResolvedValueOnce({
+      id: "staff_1",
+      email: "staff@kampus.ac.id",
+      full_name: "Staff",
+      role: "STAFF",
+      account_status: "ACTIVE",
+    });
+
+    render(<LoginForm />);
+    await user.type(screen.getByLabelText(/Email/i), "staff@kampus.ac.id");
+    await user.type(screen.getByLabelText(/Password/i), "validpass");
+    await user.click(screen.getByRole("button", { name: "Masuk" }));
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/staff");
+    });
+  });
+
+  it("rejects open redirect next=https://evil.com and defaults to role route", async () => {
+    const user = userEvent.setup();
+    mockSearchNext = "https://evil.com";
+    signInMock.mockResolvedValueOnce({
+      id: "staff_1",
+      email: "staff@kampus.ac.id",
+      full_name: "Staff",
+      role: "STAFF",
+      account_status: "ACTIVE",
+    });
+
+    render(<LoginForm />);
+    await user.type(screen.getByLabelText(/Email/i), "staff@kampus.ac.id");
+    await user.type(screen.getByLabelText(/Password/i), "validpass");
+    await user.click(screen.getByRole("button", { name: "Masuk" }));
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/staff");
+    });
+  });
 });

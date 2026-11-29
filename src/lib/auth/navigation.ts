@@ -33,3 +33,69 @@ export function sanitizeInternalRedirect(path: string | null | undefined): strin
   }
   return trimmed;
 }
+
+/**
+ * Checks whether a given path is accessible for a specific user role.
+ */
+export function isPathAllowedForRole(pathname: string, role: UserRole): boolean {
+  const cleanPath = pathname.split("?")[0]?.replace(/\/+$/, "") || "/";
+  if (cleanPath.startsWith("/admin")) {
+    return role === "ADMIN";
+  }
+  if (cleanPath.startsWith("/staff")) {
+    return role === "STAFF" || role === "ADMIN";
+  }
+  if (cleanPath.startsWith("/komting") || cleanPath.startsWith("/application")) {
+    return role === "KOMTING";
+  }
+  return true;
+}
+
+/**
+ * Resolves post-login redirection target enforcing:
+ * 1. Default routes per role (KOMTING -> /komting, STAFF -> /staff, ADMIN -> /admin).
+ * 2. ADMIN logging in normally lands on /admin, even if next=/staff was present due to expired session.
+ * 3. Deep-links that are explicitly requested and allowed for the role (e.g. /staff/scan for ADMIN) are honored.
+ * 4. Unauthorized role routes or open external URLs are rejected and fallback to default route.
+ * 5. Prevents redirect loops.
+ */
+export function resolvePostLoginRedirect(
+  role: UserRole,
+  rawNextPath: string | null | undefined,
+  accountStatus?: string
+): string {
+  if (role === "KOMTING" && accountStatus === "PENDING_VERIFICATION") {
+    return "/application/status";
+  }
+
+  const defaultRoute = getDefaultRouteForRole(role);
+  const nextPath = sanitizeInternalRedirect(rawNextPath);
+
+  if (!nextPath) {
+    return defaultRoute;
+  }
+
+  const cleanPath = nextPath.split("?")[0]?.replace(/\/+$/, "") || "/";
+
+  // Prevent redirect loops or landing on auth/root pages
+  if (
+    cleanPath === "/" ||
+    cleanPath === "/login" ||
+    cleanPath === "/register" ||
+    cleanPath === "/forbidden"
+  ) {
+    return defaultRoute;
+  }
+
+  // Requirement: ADMIN logging in normally must land on /admin, even if next=/staff was carried from expired session
+  if (role === "ADMIN" && cleanPath === "/staff") {
+    return "/admin";
+  }
+
+  // Deep-link validation: path must be permitted for user's role
+  if (isPathAllowedForRole(cleanPath, role)) {
+    return nextPath;
+  }
+
+  return defaultRoute;
+}

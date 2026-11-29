@@ -175,4 +175,33 @@ describe("AdminOperatingHoursView", () => {
     });
     expect(await screen.findByText("07:30 WIB")).toBeInTheDocument();
   });
+
+  it("pre-fills admin early open and note from server snapshot and renders them in snapshot card", async () => {
+    getOperatingHoursMock.mockResolvedValueOnce({
+      data: {
+        service_date: "2026-11-30",
+        timezone: "Asia/Jakarta",
+        opens_at: "09:00:00",
+        closes_at: "16:00:00",
+        configured_open_at: "09:00:00",
+        early_pickup_allowed_at: "07:30:00",
+        admin_early_open_at: "07:00:00",
+        note: "UAT pengujian pembukaan awal ADMIN kedua",
+      },
+      meta: { request_id: "req_uat_30" },
+    });
+
+    render(<AdminOperatingHoursView />);
+
+    // Snapshot card shows early open and note
+    expect(await screen.findByText("Pembukaan Awal Khusus ADMIN")).toBeInTheDocument();
+    expect(screen.getByText('"UAT pengujian pembukaan awal ADMIN kedua"')).toBeInTheDocument();
+
+    // Form inputs are prefilled with snapshot values
+    const earlyInput = screen.getByLabelText(/Pembukaan Lebih Awal/i) as HTMLInputElement;
+    expect(earlyInput.value).toBe("07:00");
+
+    const noteInput = screen.getByLabelText(/Catatan Perubahan/i) as HTMLTextAreaElement;
+    expect(noteInput.value).toBe("UAT pengujian pembukaan awal ADMIN kedua");
+  });
 });

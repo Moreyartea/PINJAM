@@ -25,12 +25,19 @@ import { useAuth } from "@/lib/auth/auth-context";
 import {
   formatCalendarDate,
   formatLocalTime,
+  getJakartaCurrentTimeString,
   getJakartaDateString,
   getJakartaTomorrowDateString,
   jakartaDateTimeToUtcIso,
 } from "@/lib/utils/date";
 import { createIdempotencyKey } from "@/lib/utils/idempotency";
-import { validateBookingForm, type BookingValidationErrors } from "@/lib/validation/booking";
+import {
+  getBookingTimeBounds,
+  minutesToTime,
+  toMinutes,
+  validateBookingForm,
+  type BookingValidationErrors,
+} from "@/lib/validation/booking";
 import { isMockMode, services } from "@/services";
 import type { AvailabilityResult, OperatingHoursSnapshot, Projector } from "@/types/domain";
 
@@ -43,10 +50,18 @@ export function NewBookingForm() {
   const todayDate = useMemo(() => getJakartaDateString(), []);
   const tomorrowDate = useMemo(() => getJakartaTomorrowDateString(), []);
 
+  // Compute initial adaptive bounds so form never defaults to a past time
+  const initialTodayBounds = useMemo(() => getBookingTimeBounds(todayDate, null), [todayDate]);
+  const initialDate = initialTodayBounds.isTodayBookable ? todayDate : tomorrowDate;
+  const initialBounds = useMemo(
+    () => (initialDate === todayDate ? initialTodayBounds : getBookingTimeBounds(tomorrowDate, null)),
+    [initialDate, initialTodayBounds, todayDate, tomorrowDate]
+  );
+
   const [selectedProjectorId, setSelectedProjectorId] = useState(initialProjectorId);
-  const [bookingDate, setBookingDate] = useState(todayDate);
-  const [startTime, setStartTime] = useState("09:00");
-  const [estimatedReturnTime, setEstimatedReturnTime] = useState("11:00");
+  const [bookingDate, setBookingDate] = useState(initialDate);
+  const [startTime, setStartTime] = useState(initialBounds.defaultStartTime);
+  const [estimatedReturnTime, setEstimatedReturnTime] = useState(initialBounds.defaultReturnTime);
   const [fieldErrors, setFieldErrors] = useState<BookingValidationErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -110,6 +125,17 @@ export function NewBookingForm() {
   const selectedProjector = projectors.find((p) => p.id === activeProjectorId) ?? null;
   const effectiveOperatingHours = availability?.operating_hours ?? operatingHours ?? null;
 
+  // Dynamic bounds for current booking date and operating hours
+  const timeBounds = useMemo(
+    () => getBookingTimeBounds(bookingDate, effectiveOperatingHours),
+    [bookingDate, effectiveOperatingHours]
+  );
+
+  const todayBounds = useMemo(
+    () => getBookingTimeBounds(todayDate, effectiveOperatingHours),
+    [todayDate, effectiveOperatingHours]
+  );
+
   const isKomtingEligible =
     user?.account_status === "ACTIVE" && user?.komting_assignment?.status === "ACTIVE";
 
@@ -120,6 +146,99 @@ export function NewBookingForm() {
     const nextKey = createIdempotencyKey();
     idempotencyRef.current = { signature, key: nextKey };
     return nextKey;
+  };
+
+  const handleDateChange = (newDate: string) => {
+    setBookingDate(newDate);
+    setFieldErrors((prev) => ({
+      ...prev,
+      bookingDate: undefined,
+      startTime: undefined,
+      estimatedReturnTime: undefined,
+    }));
+
+    const nextBounds = getBookingTimeBounds(newDate, effectiveOperatingHours);
+
+    // If switching to today and current startTime is in the past, or outside bounds
+    if (newDate === todayDate) {
+      const currentMin = toMinutes(getJakartaCurrentTimeString());
+      if (
+        toMinutes(startTime) <= currentMin ||
+        toMinutes(startTime) < toMinutes(nextBounds.minStartTime) ||
+        toMinutes(startTime) > toMinutes(nextBounds.maxStartTime)
+      ) {
+        setStartTime(nextBounds.defaultStartTime);
+        setEstimatedReturnTime(nextBounds.defaultReturnTime);
+      }
+    } else {
+      // Switching to tomorrow
+      const startMin = toMinutes(startTime);
+      const openMin = toMinutes(nextBounds.minStartTime);
+      const closeMin = toMinutes(nextBounds.maxReturnTime);
+      if (startMin < openMin || startMin > toMinutes(nextBounds.maxStartTime)) {
+        setStartTime(nextBounds.defaultStartTime);
+        setEstimatedReturnTime(nextBounds.defaultReturnTime);
+      } else if (toMinutes(estimatedReturnTime) > closeMin) {
+        setEstimatedReturnTime(nextBounds.defaultReturnTime);
+      }
+    }
+  };
+
+  const handleStartTimeChange = (newStartTime: string) => {
+    setStartTime(newStartTime);
+    setFieldErrors((prev) => ({ ...prev, startTime: undefined }));
+
+    if (!newStartTime) return;
+
+    const startMin = toMinutes(newStartTime);
+    const currentReturnMin = toMinutes(estimatedReturnTime);
+    const closeMin = toMinutes(timeBounds.maxReturnTime);
+
+    // If estimated return is before or equal to new start time, auto-advance it
+    if (currentReturnMin <= startMin) {
+      const nextReturnMin = Math.min(startMin + 120, closeMin);
+      const nextReturnTime = minutesToTime(nextReturnMin);
+      setEstimatedReturnTime(nextReturnTime);
+      setFieldErrors((prev) => ({ ...prev, estimatedReturnTime: undefined }));
+    } else if (currentReturnMin > closeMin) {
+      setEstimatedReturnTime(timeBounds.maxReturnTime);
+      setFieldErrors((prev) => ({ ...prev, estimatedReturnTime: undefined }));
+    }
+
+    // Immediate reactive validation against past time if today
+    if (bookingDate === todayDate) {
+      const currentMin = toMinutes(getJakartaCurrentTimeString());
+      if (startMin <= currentMin) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          startTime: "Waktu mulai tidak boleh berada di masa lalu.",
+        }));
+      }
+    }
+  };
+
+  const handleReturnTimeChange = (newReturnTime: string) => {
+    setEstimatedReturnTime(newReturnTime);
+    setFieldErrors((prev) => ({ ...prev, estimatedReturnTime: undefined }));
+
+    if (!newReturnTime) return;
+
+    const startMin = toMinutes(startTime);
+    const returnMin = toMinutes(newReturnTime);
+    const closeMin = toMinutes(timeBounds.maxReturnTime);
+
+    if (returnMin <= startMin) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        estimatedReturnTime:
+          "Estimasi pengembalian harus setelah waktu mulai pada tanggal kalender yang sama.",
+      }));
+    } else if (returnMin > closeMin) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        estimatedReturnTime: `Estimasi pengembalian paling lambat pada jam tutup operasional (${timeBounds.maxReturnTime} WIB).`,
+      }));
+    }
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -208,6 +327,8 @@ export function NewBookingForm() {
     );
   }
 
+  const isCurrentSelectionValid = timeBounds.isTodayBookable || bookingDate !== todayDate;
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -233,6 +354,12 @@ export function NewBookingForm() {
         <Alert tone="warning" title="Penugasan Komting Belum Aktif">
           Booking hanya tersedia untuk komting dengan akun dan penugasan aktif. Status Anda saat ini
           belum memenuhi syarat booking.
+        </Alert>
+      )}
+
+      {!timeBounds.isTodayBookable && bookingDate === todayDate && (
+        <Alert tone="warning" title="Jam Operasional Hari Ini Telah Berakhir">
+          {timeBounds.unavailabilityReason}
         </Alert>
       )}
 
@@ -283,13 +410,15 @@ export function NewBookingForm() {
                 required
                 value={bookingDate}
                 options={[
-                  { value: todayDate, label: `Hari Ini — ${formatCalendarDate(todayDate)}` },
+                  {
+                    value: todayDate,
+                    label: todayBounds.isTodayBookable
+                      ? `Hari Ini — ${formatCalendarDate(todayDate)}`
+                      : `Hari Ini — ${formatCalendarDate(todayDate)} (Layanan Hari Ini Selesai)`,
+                  },
                   { value: tomorrowDate, label: `Besok — ${formatCalendarDate(tomorrowDate)}` },
                 ]}
-                onChange={(e) => {
-                  setBookingDate(e.target.value);
-                  setFieldErrors((prev) => ({ ...prev, bookingDate: undefined }));
-                }}
+                onChange={(e) => handleDateChange(e.target.value)}
                 hint="Booking hanya dapat dibuat untuk hari ini atau besok."
                 error={fieldErrors.bookingDate}
                 disabled={isSubmitting}
@@ -300,32 +429,30 @@ export function NewBookingForm() {
                   id="booking-start-time"
                   type="time"
                   step={60}
+                  min={timeBounds.minStartTime}
+                  max={timeBounds.maxStartTime}
                   label="Waktu Mulai (WIB)"
                   required
                   value={startTime}
-                  onChange={(e) => {
-                    setStartTime(e.target.value);
-                    setFieldErrors((prev) => ({ ...prev, startTime: undefined }));
-                  }}
-                  hint="Bebas per menit dalam jam operasional."
+                  onChange={(e) => handleStartTimeChange(e.target.value)}
+                  hint={`Bebas per menit (${timeBounds.minStartTime} – ${timeBounds.maxStartTime} WIB).`}
                   error={fieldErrors.startTime}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !isCurrentSelectionValid}
                 />
 
                 <Input
                   id="booking-return-time"
                   type="time"
                   step={60}
+                  min={startTime ? minutesToTime(toMinutes(startTime) + 1) : timeBounds.minReturnTime}
+                  max={timeBounds.maxReturnTime}
                   label="Estimasi Kembali (WIB)"
                   required
                   value={estimatedReturnTime}
-                  onChange={(e) => {
-                    setEstimatedReturnTime(e.target.value);
-                    setFieldErrors((prev) => ({ ...prev, estimatedReturnTime: undefined }));
-                  }}
-                  hint="Harus pada tanggal yang sama & sebelum jam tutup."
+                  onChange={(e) => handleReturnTimeChange(e.target.value)}
+                  hint={`Maksimal sebelum jam tutup (${timeBounds.maxReturnTime} WIB).`}
                   error={fieldErrors.estimatedReturnTime}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !isCurrentSelectionValid}
                 />
               </div>
             </CardContent>
@@ -341,6 +468,7 @@ export function NewBookingForm() {
                 loadingText="Mengirim Booking..."
                 disabled={
                   !isKomtingEligible ||
+                  !isCurrentSelectionValid ||
                   hoursLoading ||
                   availabilityLoading ||
                   Boolean(hoursError) ||

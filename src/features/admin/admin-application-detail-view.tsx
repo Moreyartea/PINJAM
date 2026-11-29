@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useAsyncQuery } from "@/hooks/use-async-query";
 import { normalizeUnknownError } from "@/lib/api/errors";
@@ -282,11 +283,7 @@ export function AdminApplicationDetailView({ applicationId }: { applicationId: s
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Alert tone="warning" title="Pratinjau Dokumen Belum Tersedia">
-                Pratinjau foto identitas belum dapat ditampilkan karena kontrak API belum
-                menyediakan endpoint atau mekanisme akses privat (signed URL) dari backend. Tidak
-                ada URL publik yang digunakan demi menjaga privasi dokumen pendaftar.
-              </Alert>
+              <IdentityPhotoPreview application={application} onReload={reload} />
             </CardContent>
           </Card>
         </div>
@@ -456,6 +453,114 @@ export function AdminApplicationDetailView({ applicationId }: { applicationId: s
           </Alert>
         )}
       </ConfirmDialog>
+    </div>
+  );
+}
+
+function IdentityPhotoPreview({
+  application,
+  onReload,
+}: {
+  application: KomtingApplication;
+  onReload: () => void;
+}) {
+  const photoUrl = application.identity_photo_url || application.identity_photo_signed_url;
+
+  if (!photoUrl) {
+    if (application.has_identity_photo === false) {
+      return (
+        <Alert tone="info" title="Tidak Ada Dokumen">
+          Pemohon tidak melampirkan berkas foto kartu identitas (KTM).
+        </Alert>
+      );
+    }
+    return (
+      <Alert tone="warning" title="Pratinjau Dokumen Belum Tersedia">
+        Pratinjau foto identitas belum dapat ditampilkan karena kontrak API belum
+        menyediakan endpoint atau mekanisme akses privat (signed URL) dari backend. Tidak
+        ada URL publik yang digunakan demi menjaga privasi dokumen pendaftar.
+      </Alert>
+    );
+  }
+
+  return (
+    <IdentityPhotoImage
+      key={photoUrl}
+      photoUrl={photoUrl}
+      application={application}
+      onReload={onReload}
+    />
+  );
+}
+
+function IdentityPhotoImage({
+  photoUrl,
+  application,
+  onReload,
+}: {
+  photoUrl: string;
+  application: KomtingApplication;
+  onReload: () => void;
+}) {
+  const [photoError, setPhotoError] = useState(false);
+  const [photoLoading, setPhotoLoading] = useState(true);
+
+  return (
+    <div className="space-y-3">
+      {photoError ? (
+        <div className="space-y-3">
+          <Alert tone="danger" title="Gagal Memuat Foto Identitas">
+            Foto identitas tidak dapat ditampilkan atau tautan privat telah kedaluwarsa (TTL 120 detik).
+          </Alert>
+          <Button variant="outline" size="sm" onClick={onReload}>
+            Muat Ulang Dokumen
+          </Button>
+        </div>
+      ) : (
+        <>
+          <div className="relative border-2 border-[var(--border-color)] rounded-[var(--radius-md)] overflow-hidden bg-[var(--color-bg)] flex items-center justify-center min-h-[220px]">
+            {photoLoading && (
+              <div className="absolute inset-0 flex items-center justify-center bg-white/70 z-10">
+                <div className="flex items-center gap-2 text-sm text-[var(--color-muted)]">
+                  <Spinner size="sm" />
+                  <span>Memuat pratinjau foto KTM...</span>
+                </div>
+              </div>
+            )}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={photoUrl}
+              alt={`Foto Identitas KTM - ${application.full_name ?? application.student_id}`}
+              className="max-h-96 w-full object-contain"
+              onLoad={() => setPhotoLoading(false)}
+              onError={() => {
+                setPhotoLoading(false);
+                setPhotoError(true);
+              }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-muted)]">
+            <span>Tautan privat berlaku 120 detik demi keamanan data identitas.</span>
+            <div className="flex items-center gap-3">
+              <a
+                href={photoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium underline hover:text-[var(--color-ink)]"
+              >
+                Buka Ukuran Penuh ↗
+              </a>
+              <button
+                type="button"
+                onClick={onReload}
+                className="font-medium underline hover:text-[var(--color-ink)] cursor-pointer"
+              >
+                Perbarui Tautan
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

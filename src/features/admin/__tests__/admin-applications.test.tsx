@@ -318,4 +318,85 @@ describe("AdminApplicationDetailView", () => {
     expect(screen.queryByRole("button", { name: "Setujui Pengajuan" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Tolak Pengajuan" })).not.toBeInTheDocument();
   });
+
+  it("renders KTM identity photo preview when identity_photo_url is provided and handles image error", async () => {
+    const user = userEvent.setup();
+    getAdminApplicationMock
+      .mockResolvedValueOnce({
+        data: {
+          application_id: "app_with_ktm",
+          full_name: "Mahasiswa Ber-KTM",
+          student_id: "23099",
+          class_name: "IF-01",
+          application_type: "NEW",
+          status: "PENDING_VERIFICATION",
+          submitted_at: "2026-11-26T01:00:00Z",
+          has_identity_photo: true,
+          identity_photo_url: "https://storage.example.test/signed/ktm_23099.jpg",
+        },
+        meta: { request_id: "req_ktm_1" },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          application_id: "app_with_ktm",
+          full_name: "Mahasiswa Ber-KTM",
+          student_id: "23099",
+          class_name: "IF-01",
+          application_type: "NEW",
+          status: "PENDING_VERIFICATION",
+          submitted_at: "2026-11-26T01:00:00Z",
+          has_identity_photo: true,
+          identity_photo_url: "https://storage.example.test/signed/ktm_23099_refreshed.jpg",
+        },
+        meta: { request_id: "req_ktm_2" },
+      });
+
+    render(<AdminApplicationDetailView applicationId="app_with_ktm" />);
+
+    const img = (await screen.findByAltText(
+      "Foto Identitas KTM - Mahasiswa Ber-KTM"
+    )) as HTMLImageElement;
+    expect(img).toBeInTheDocument();
+    expect(img.src).toBe("https://storage.example.test/signed/ktm_23099.jpg");
+    expect(
+      screen.getByText("Tautan privat berlaku 120 detik demi keamanan data identitas.")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Buka Ukuran Penuh/i })).toHaveAttribute(
+      "href",
+      "https://storage.example.test/signed/ktm_23099.jpg"
+    );
+
+    // Trigger image error (e.g. expired signed url)
+    img.dispatchEvent(new Event("error"));
+
+    expect(await screen.findByText("Gagal Memuat Foto Identitas")).toBeInTheDocument();
+    const reloadDocBtn = screen.getByRole("button", { name: "Muat Ulang Dokumen" });
+    expect(reloadDocBtn).toBeInTheDocument();
+
+    await user.click(reloadDocBtn);
+    expect(getAdminApplicationMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders notice when applicant did not attach identity photo", async () => {
+    getAdminApplicationMock.mockResolvedValueOnce({
+      data: {
+        application_id: "app_no_ktm",
+        full_name: "Mahasiswa Tanpa KTM",
+        student_id: "23098",
+        class_name: "IF-02",
+        application_type: "NEW",
+        status: "PENDING_VERIFICATION",
+        submitted_at: "2026-11-26T01:00:00Z",
+        has_identity_photo: false,
+      },
+      meta: { request_id: "req_no_ktm" },
+    });
+
+    render(<AdminApplicationDetailView applicationId="app_no_ktm" />);
+
+    expect(await screen.findByText("Tidak Ada Dokumen")).toBeInTheDocument();
+    expect(
+      screen.getByText("Pemohon tidak melampirkan berkas foto kartu identitas (KTM).")
+    ).toBeInTheDocument();
+  });
 });

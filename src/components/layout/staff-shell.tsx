@@ -29,9 +29,14 @@ export function StaffShell({ children }: { children: ReactNode }) {
     }
   };
 
+  const navItems: NavItem[] =
+    user?.role === "ADMIN"
+      ? [{ label: "Dashboard ADMIN", href: "/admin", badge: "ADMIN" }, ...STAFF_NAV_ITEMS]
+      : STAFF_NAV_ITEMS;
+
   return (
     <AppShell
-      navItems={STAFF_NAV_ITEMS}
+      navItems={navItems}
       roleLabel={user?.role ?? "STAFF"}
       userLabel={user?.full_name}
       headerActions={

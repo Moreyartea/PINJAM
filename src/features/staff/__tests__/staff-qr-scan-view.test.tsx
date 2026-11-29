@@ -195,6 +195,120 @@ describe("StaffQrScanView", () => {
     });
   });
 
+  it("handles NotReadableError and OverconstrainedError gracefully", async () => {
+    const user = userEvent.setup();
+    const originalMediaDevices = navigator.mediaDevices;
+
+    // Test NotReadableError
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue(new DOMException("Hardware in use", "NotReadableError")),
+      },
+    });
+
+    const { unmount } = render(<StaffQrScanView />);
+    await user.click(screen.getByRole("button", { name: "Aktifkan Kamera QR" }));
+    expect(
+      await screen.findByText(/Kamera sedang digunakan oleh aplikasi lain atau tidak dapat diakses/i)
+    ).toBeInTheDocument();
+    unmount();
+
+    // Test OverconstrainedError
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue(new DOMException("Overconstrained", "OverconstrainedError")),
+      },
+    });
+
+    render(<StaffQrScanView />);
+    await user.click(screen.getByRole("button", { name: "Aktifkan Kamera QR" }));
+    expect(
+      await screen.findByText(/Kamera tidak memenuhi persyaratan yang diminta/i)
+    ).toBeInTheDocument();
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: originalMediaDevices,
+    });
+  });
+
+  it("handles missing BarcodeDetector by stopping stream and notifying user while preserving manual input", async () => {
+    const user = userEvent.setup();
+    const stopMock = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopMock }],
+    };
+
+    const originalMediaDevices = navigator.mediaDevices;
+    const originalBarcodeDetector = (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+    delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(fakeStream),
+      },
+    });
+
+    render(<StaffQrScanView />);
+    await user.click(screen.getByRole("button", { name: "Aktifkan Kamera QR" }));
+
+    expect(
+      await screen.findByText(/Kamera aktif, tetapi browser belum mendukung pemindaian QR otomatis/i)
+    ).toBeInTheDocument();
+    expect(stopMock).toHaveBeenCalled();
+    expect(screen.getByLabelText(/Token QR/i)).toBeInTheDocument();
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: originalMediaDevices,
+    });
+    if (originalBarcodeDetector) {
+      (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = originalBarcodeDetector;
+    }
+  });
+
+  it("stops camera tracks when action changes or when component unmounts", async () => {
+    const user = userEvent.setup();
+    const stopMock = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopMock }],
+    };
+
+    class FakeBarcodeDetector {
+      detect = vi.fn().mockResolvedValue([]);
+    }
+    (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = FakeBarcodeDetector;
+
+    const originalMediaDevices = navigator.mediaDevices;
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(fakeStream),
+      },
+    });
+
+    const { unmount } = render(<StaffQrScanView />);
+    await user.click(screen.getByRole("button", { name: "Aktifkan Kamera QR" }));
+
+    expect(await screen.findByRole("button", { name: "Matikan Kamera" })).toBeInTheDocument();
+
+    // Switching action stops camera
+    await user.click(screen.getByRole("button", { name: "RETURN (Pengembalian)" }));
+    expect(stopMock).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Aktifkan Kamera QR" })).toBeInTheDocument();
+
+    unmount();
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: originalMediaDevices,
+    });
+    delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+  });
+
   it("renders server QR verification summary card and links to booking detail without mutating state", async () => {
     const user = userEvent.setup();
     validateQrMock.mockResolvedValueOnce({
@@ -229,5 +343,122 @@ describe("StaffQrScanView", () => {
 
     const detailLink = screen.getByRole("link", { name: /Buka Detail Booking/i });
     expect(detailLink).toHaveAttribute("href", "/staff/bookings/bkg_verified_123");
+  });
+
+  it("renders camera video preview cleanly in single mode and stops tracks when turned off", async () => {
+    const user = userEvent.setup();
+    const stopMock = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopMock }],
+    };
+
+    class FakeBarcodeDetector {
+      detect = vi.fn().mockResolvedValue([]);
+    }
+    (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = FakeBarcodeDetector;
+
+    const originalMediaDevices = navigator.mediaDevices;
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(fakeStream),
+      },
+    });
+
+    render(<StaffQrScanView />);
+    await user.click(screen.getByRole("button", { name: "Aktifkan Kamera QR" }));
+
+    const videoElement = await screen.findByTestId("qr-video-preview");
+    expect(videoElement).toBeInTheDocument();
+
+    // Verify single mode: no toggle button and no mode badge
+    expect(screen.queryByTestId("toggle-preview-orientation-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("camera-orientation-badge")).not.toBeInTheDocument();
+
+    // Turning camera off stops track and removes video element
+    await user.click(screen.getByRole("button", { name: "Matikan Kamera" }));
+    expect(stopMock).toHaveBeenCalled();
+    expect(screen.queryByTestId("qr-video-preview")).not.toBeInTheDocument();
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: originalMediaDevices,
+    });
+    delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+  });
+
+  it("detects QR code in single mode and submits token to validation endpoint", async () => {
+    const user = userEvent.setup();
+    const stopMock = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: stopMock }],
+    };
+
+    validateQrMock.mockResolvedValueOnce({
+      data: {
+        valid: true,
+        action: "PICKUP",
+        transaction: {
+          booking_id: "bkg_syn_1",
+          booking_code: "BKG-SYN-001",
+          komting_name: "Test User",
+          class_name: "IF-01",
+          projector_name: "Projector Test",
+          status: "CONFIRMED",
+        },
+        requires_confirmation: true,
+      },
+      meta: { request_id: "req_syn" },
+    });
+
+    class FakeBarcodeDetector {
+      detect = vi.fn().mockImplementation(async () => {
+        return [{ rawValue: "synthetic_qr_token_123" }];
+      });
+    }
+    (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector = FakeBarcodeDetector;
+
+    const originalMediaDevices = navigator.mediaDevices;
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue(fakeStream),
+      },
+    });
+
+    const originalReadyState = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState");
+    Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
+      configurable: true,
+      get: () => 4,
+    });
+
+    render(<StaffQrScanView />);
+    await user.click(screen.getByRole("button", { name: "Aktifkan Kamera QR" }));
+
+    const videoElement = await screen.findByTestId("qr-video-preview");
+    expect(videoElement).toBeInTheDocument();
+
+    // Wait for detector scan interval to detect and trigger validation
+    await waitFor(
+      () => {
+        expect(validateQrMock).toHaveBeenCalledWith({
+          qr_payload: "synthetic_qr_token_123",
+          action: "PICKUP",
+        });
+      },
+      { timeout: 2000 }
+    );
+
+    // Stream stops automatically after successful scan
+    expect(stopMock).toHaveBeenCalled();
+
+    if (originalReadyState) {
+      Object.defineProperty(HTMLMediaElement.prototype, "readyState", originalReadyState);
+    }
+    Object.defineProperty(navigator, "mediaDevices", {
+      writable: true,
+      value: originalMediaDevices,
+    });
+    delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
   });
 });

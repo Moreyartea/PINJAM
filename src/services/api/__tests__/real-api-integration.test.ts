@@ -1341,6 +1341,32 @@ describe("Real API Service Integration (Contract-Compliant)", () => {
       }
     });
 
+    it("initiates loan return for KOMTING and receives return QR token", async () => {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: {
+              loan_id: "loan_active_001",
+              booking_id: "bkg_001",
+              qr_payload: "opaque_return_token_payload_abc",
+              expires_at: "2026-11-27T04:30:00Z",
+            },
+            meta: { request_id: "req_init_ret_test" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+      const result = await apiServices.loan.initiateReturn("loan_active_001");
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [url, options] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(url).toContain("/api/v1/komting/loans/loan_active_001/return");
+      expect(options.method).toBe("POST");
+      expect(result.data.loan_id).toBe("loan_active_001");
+      expect(result.data.qr_payload).toBe("opaque_return_token_payload_abc");
+    });
+
     it("confirms return for NORMAL + COMPLETE unit using FormData without forced application/json header", async () => {
       fetchSpy.mockResolvedValueOnce(
         new Response(
@@ -2242,6 +2268,7 @@ describe("Real API Service Integration (Contract-Compliant)", () => {
       expect(typeof apiServices.availability.checkAvailability).toBe("function");
       expect(typeof apiServices.booking.createBooking).toBe("function");
       expect(typeof apiServices.loan.listStaffLoans).toBe("function");
+      expect(typeof apiServices.loan.initiateReturn).toBe("function");
       expect(typeof apiServices.qr.validateQr).toBe("function");
       expect(typeof apiServices.maintenance.listMaintenance).toBe("function");
       expect(typeof apiServices.application.submitApplication).toBe("function");

@@ -37,7 +37,13 @@ export function RoleGuard({
     if (status === "loading" || status === "error") return;
 
     if (status === "unauthenticated" || status === "expired" || !user) {
-      const nextParam = pathname ? `?next=${encodeURIComponent(pathname)}` : "";
+      const shouldSaveNext =
+        pathname &&
+        pathname !== "/" &&
+        pathname !== "/login" &&
+        pathname !== "/register" &&
+        pathname !== "/forbidden";
+      const nextParam = shouldSaveNext ? `?next=${encodeURIComponent(pathname)}` : "";
       router.replace(`/login${nextParam}`);
       return;
     }

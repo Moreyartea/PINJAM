@@ -20,17 +20,126 @@ export interface BookingValidationErrors {
   operatingHours?: string;
 }
 
+export interface BookingTimeBounds {
+  isToday: boolean;
+  isTodayBookable: boolean;
+  minStartTime: string;
+  maxStartTime: string;
+  defaultStartTime: string;
+  minReturnTime: string;
+  maxReturnTime: string;
+  defaultReturnTime: string;
+  unavailabilityReason: string | null;
+}
+
 const TIME_HH_MM_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-function toMinutes(timeStr: string): number {
+export function toMinutes(timeStr: string): number {
   const parts = timeStr.slice(0, 5).split(":");
   const hours = Number(parts[0] ?? 0);
   const mins = Number(parts[1] ?? 0);
   return hours * 60 + mins;
 }
 
-function formatHHmm(timeStr: string): string {
+export function minutesToTime(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, totalMinutes));
+  const hours = Math.floor(clamped / 60);
+  const mins = clamped % 60;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
+export function formatHHmm(timeStr: string): string {
   return timeStr.slice(0, 5);
+}
+
+/**
+ * Calculates adaptive time bounds and valid default suggestions for booking
+ * based on Jakarta timezone and backend operating hours.
+ */
+export function getBookingTimeBounds(
+  bookingDate: string,
+  operatingHours: OperatingHoursSnapshot | null,
+  now: Date = new Date()
+): BookingTimeBounds {
+  const today = getJakartaDateString(now);
+  const isToday = bookingDate === today;
+  const currentJakartaTime = getJakartaCurrentTimeString(now);
+  const currentMin = toMinutes(currentJakartaTime);
+
+  const opensAt = operatingHours ? formatHHmm(operatingHours.opens_at) : "08:00";
+  const closesAt = operatingHours ? formatHHmm(operatingHours.closes_at) : "17:00";
+  const openMin = toMinutes(opensAt);
+  const closeMin = toMinutes(closesAt);
+
+  // Maximum start time: must leave at least 15 minutes before closing
+  const maxStartMin = Math.max(openMin, closeMin - 15);
+  const maxStartTime = minutesToTime(maxStartMin);
+  const maxReturnTime = closesAt;
+
+  if (isToday) {
+    // If current time is already >= maxStartMin or past closesAt, today has no valid slots
+    if (currentMin >= maxStartMin) {
+      return {
+        isToday: true,
+        isTodayBookable: false,
+        minStartTime: opensAt,
+        maxStartTime,
+        defaultStartTime: opensAt,
+        minReturnTime: opensAt,
+        maxReturnTime,
+        defaultReturnTime: closesAt,
+        unavailabilityReason: `Jam operasional untuk hari ini telah berakhir (tutup pukul ${closesAt} WIB). Silakan pilih tanggal besok untuk melakukan booking.`,
+      };
+    }
+
+    // Earliest start time: cannot be in the past or before openMin.
+    // Suggest next 15-minute slot after current time with at least 5 minutes leeway.
+    let startMin: number;
+    if (currentMin < openMin) {
+      startMin = openMin;
+    } else {
+      startMin = Math.ceil((currentMin + 5) / 15) * 15;
+      if (startMin > maxStartMin) {
+        startMin = maxStartMin;
+      }
+    }
+
+    const defaultStartTime = minutesToTime(startMin);
+    const minStartTime = minutesToTime(Math.max(openMin, currentMin + 1));
+    const defaultReturnMin = Math.min(startMin + 120, closeMin);
+    const defaultReturnTime = minutesToTime(defaultReturnMin);
+    const minReturnTime = minutesToTime(startMin + 1);
+
+    return {
+      isToday: true,
+      isTodayBookable: true,
+      minStartTime,
+      maxStartTime,
+      defaultStartTime,
+      minReturnTime,
+      maxReturnTime,
+      defaultReturnTime,
+      unavailabilityReason: null,
+    };
+  }
+
+  // Tomorrow / future allowed date
+  const defaultStartMin = Math.max(openMin, 9 * 60); // 09:00 or opensAt
+  const defaultStartTime = minutesToTime(defaultStartMin);
+  const defaultReturnMin = Math.min(defaultStartMin + 120, closeMin);
+  const defaultReturnTime = minutesToTime(defaultReturnMin);
+
+  return {
+    isToday: false,
+    isTodayBookable: true,
+    minStartTime: opensAt,
+    maxStartTime,
+    defaultStartTime,
+    minReturnTime: opensAt,
+    maxReturnTime,
+    defaultReturnTime,
+    unavailabilityReason: null,
+  };
 }
 
 /**
@@ -55,6 +164,14 @@ export function validateBookingForm(
     errors.bookingDate = "Tanggal booking wajib dipilih.";
   } else if (values.bookingDate !== today && values.bookingDate !== tomorrow) {
     errors.bookingDate = "Booking hanya dapat dibuat untuk hari ini atau besok (Asia/Jakarta).";
+  }
+
+  if (values.bookingDate === today && operatingHours) {
+    const closeMin = toMinutes(operatingHours.closes_at);
+    const currentMin = toMinutes(getJakartaCurrentTimeString(now));
+    if (currentMin >= closeMin - 15) {
+      errors.bookingDate = `Jam operasional untuk hari ini telah berakhir (tutup pukul ${formatHHmm(operatingHours.closes_at)} WIB). Silakan pilih tanggal besok.`;
+    }
   }
 
   const validStart = TIME_HH_MM_PATTERN.test(values.startTime);

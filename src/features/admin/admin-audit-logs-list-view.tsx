@@ -24,8 +24,10 @@ const AUDIT_ENTITY_TYPE_OPTIONS = [
   { value: "LOAN", label: "LOAN" },
   { value: "PROJECTOR", label: "PROJECTOR" },
   { value: "KOMTING_APPLICATION", label: "KOMTING_APPLICATION" },
+  { value: "KOMTING_ASSIGNMENT", label: "Assignment Komting" },
   { value: "MAINTENANCE", label: "MAINTENANCE" },
   { value: "OPERATING_HOURS", label: "OPERATING_HOURS" },
+  { value: "RETURN_INSPECTION", label: "Pemeriksaan Pengembalian" },
   { value: "USER", label: "USER" },
 ];
 
