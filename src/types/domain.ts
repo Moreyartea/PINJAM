@@ -36,6 +36,23 @@ export type HandoverActorType = "KOMTING" | "REPRESENTATIVE";
 
 export type QRActionType = "PICKUP" | "RETURN";
 
+export type FineType = "LATE_RETURN" | "DAMAGE" | "LOSS" | "NONE";
+
+export type FineStatus = "PENDING" | "WAIVED" | "PAID" | "EXEMPT";
+
+export interface LoanFine {
+  id: string;
+  loan_id: string;
+  fine_type: FineType;
+  amount: number;
+  overdue_minutes: number;
+  status: FineStatus;
+  calculation_details?: Record<string, unknown>;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface KomtingAssignmentSummary {
   id: string;
   user_id?: string;
@@ -43,6 +60,72 @@ export interface KomtingAssignmentSummary {
   status: AssignmentStatus | string;
   started_at?: string;
   ended_at?: string | null;
+}
+
+export interface AdminKomtingAssignmentListItem {
+  id: string;
+  user_id: string;
+  user_name: string;
+  user_email: string;
+  student_id: string | null;
+  class_name: string;
+  status: AssignmentStatus;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+  active_loans_count: number;
+  active_bookings_count: number;
+  created_at: string;
+}
+
+export interface AdminAssignmentActiveLoanSummary {
+  id: string;
+  asset_code: string;
+  projector_name: string;
+  borrowed_at: string;
+  due_at: string;
+  status: string;
+}
+
+export interface AdminAssignmentActiveBookingSummary {
+  id: string;
+  booking_date: string;
+  start_time: string;
+  status: string;
+}
+
+export interface AdminAssignmentClassHistoryItem {
+  id: string;
+  user_id: string;
+  user_name: string;
+  status: AssignmentStatus;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+}
+
+export interface AdminKomtingAssignmentDetail {
+  id: string;
+  class_name: string;
+  status: AssignmentStatus;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+  user: {
+    id: string;
+    full_name: string;
+    email: string;
+    student_id: string | null;
+    role: string;
+    account_status: string;
+  };
+  created_by: { id: string; full_name: string } | null;
+  ended_by: { id: string; full_name: string } | null;
+  active_loans: AdminAssignmentActiveLoanSummary[];
+  active_bookings: AdminAssignmentActiveBookingSummary[];
+  class_history: AdminAssignmentClassHistoryItem[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface UserProfile {
@@ -109,6 +192,8 @@ export interface OperatingHoursSnapshot {
   closes_at: string;
   configured_open_at?: string;
   early_pickup_allowed_at: string;
+  admin_early_open_at?: string | null;
+  note?: string | null;
 }
 
 export interface AvailabilityResult {
@@ -131,7 +216,12 @@ export interface KomtingApplication {
   submitted_at: string;
   admin_note?: string | null;
   rejection_reason?: string | null;
+  has_identity_photo?: boolean;
+  identity_photo_url?: string | null;
+  identity_photo_signed_url?: string | null;
 }
+
+export type { KomtingReturnInitiationResult } from "@/services/contracts";
 
 export interface MaintenanceRecord {
   id: string;
@@ -156,4 +246,77 @@ export interface AuditLogEntry {
   reason: string | null;
   request_id: string;
   created_at: string;
+}
+
+export interface PaginationMeta {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+}
+
+export interface DashboardReminder {
+  id?: string;
+  message: string;
+  level?: "info" | "warning";
+}
+
+export interface KomtingDashboardSummary {
+  active_assignment: KomtingAssignmentSummary | null;
+  active_booking: Booking | null;
+  active_loan: Loan | null;
+  recent_bookings?: Booking[];
+  relevant_projectors?: Projector[];
+  reminders?: DashboardReminder[];
+}
+
+export interface StaffActivityItem {
+  id?: string;
+  message: string;
+  timestamp?: string;
+}
+
+export interface StaffDashboardSummary {
+  bookings_today_count?: number;
+  pending_pickup_count?: number;
+  active_loans_count?: number;
+  overdue_loans_count?: number;
+  maintenance_units_count?: number;
+  pending_pickups?: Booking[];
+  active_loans?: Loan[];
+  maintenance_units?: Projector[];
+  recent_activities?: StaffActivityItem[];
+}
+
+/** Safe projection for ADMIN staff listing; never includes Auth identifiers. */
+export interface AdminStaffListItem {
+  id: string;
+  full_name: string;
+  email: string;
+  role: "STAFF";
+  account_status: AccountStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminStaffListQuery {
+  search?: string;
+  status?: AccountStatus;
+  page?: number;
+  page_size?: number;
+  sort_by?: "created_at" | "full_name" | "email" | "account_status";
+  sort_order?: "asc" | "desc";
+}
+
+export type StaffProvisioningStatus = "RESERVED" | "AUTH_READY" | "INVITED" | "ACCEPTED" | "ACTIVE";
+export interface StaffInvitationPayload { full_name: string; email: string; }
+export interface StaffProvisioningSummary {
+  id: string;
+  user_id: string;
+  full_name: string;
+  email: string;
+  status: StaffProvisioningStatus;
+  last_error: "AUTH_UNAVAILABLE" | "EMAIL_ALREADY_EXISTS" | "DATABASE_UNAVAILABLE" | null;
+  created_at: string;
+  updated_at: string;
 }

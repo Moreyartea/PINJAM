@@ -1,5 +1,20 @@
 import { apiRequest } from "@/lib/api/client";
+import { ApiClientError } from "@/lib/api/errors";
+import { getAuthProviderAdapter } from "@/lib/auth/provider-adapter";
 import type { ServiceRegistry } from "@/services/contracts";
+
+function requireAuthAdapter() {
+  const adapter = getAuthProviderAdapter();
+  if (!adapter) {
+    throw new ApiClientError({
+      status: 500,
+      code: "AUTH_PROVIDER_NOT_CONFIGURED",
+      message:
+        "Provider autentikasi belum dikonfigurasi (Open Decision). Aktifkan mode mock untuk pengembangan lokal.",
+    });
+  }
+  return adapter;
+}
 
 /**
  * Real HTTP API service implementations strictly following API_CONTRACT_PINJAM.md.
@@ -7,11 +22,20 @@ import type { ServiceRegistry } from "@/services/contracts";
 export const apiServices: ServiceRegistry = {
   auth: {
     async getSession() {
-      // OPEN DECISION: Auth provider (e.g. Supabase Auth) will be wired in Sprint FE-1.
-      return null;
+      const adapter = getAuthProviderAdapter();
+      return adapter ? adapter.getSession() : null;
+    },
+    async signInWithPassword(credentials) {
+      return requireAuthAdapter().signInWithPassword(credentials);
+    },
+    async verifyEmail(params) {
+      return requireAuthAdapter().verifyEmail(params);
     },
     async signOut() {
-      // OPEN DECISION: Auth provider sign-out will be wired in Sprint FE-1.
+      const adapter = getAuthProviderAdapter();
+      if (adapter) {
+        await adapter.signOut();
+      }
     },
   },
 
@@ -47,12 +71,13 @@ export const apiServices: ServiceRegistry = {
         method: "POST",
         body: payload,
       }),
-    approveReplacement: (applicationId, payload) =>
+    approveReplacement: (applicationId, payload, idempotencyKey) =>
       apiRequest(
         `/admin/komting/applications/${encodeURIComponent(applicationId)}/approve-replacement`,
         {
           method: "POST",
           body: payload,
+          idempotencyKey,
         }
       ),
     deactivateAssignment: (assignmentId, payload) =>
@@ -60,6 +85,12 @@ export const apiServices: ServiceRegistry = {
         method: "POST",
         body: payload,
       }),
+    listAssignments: (params) =>
+      apiRequest("/admin/komting/assignments", {
+        query: params,
+      }),
+    getAssignmentDetail: (assignmentId) =>
+      apiRequest(`/admin/komting/assignments/${encodeURIComponent(assignmentId)}`),
   },
 
   projector: {
@@ -104,10 +135,11 @@ export const apiServices: ServiceRegistry = {
       }),
     getKomtingBooking: (bookingId) =>
       apiRequest(`/komting/bookings/${encodeURIComponent(bookingId)}`),
-    cancelKomtingBooking: (bookingId, payload) =>
+    cancelKomtingBooking: (bookingId, payload, idempotencyKey) =>
       apiRequest(`/komting/bookings/${encodeURIComponent(bookingId)}/cancel`, {
         method: "POST",
         body: payload,
+        idempotencyKey,
       }),
     listStaffBookings: (params) =>
       apiRequest("/staff/bookings", {
@@ -131,6 +163,10 @@ export const apiServices: ServiceRegistry = {
     listKomtingLoans: (params) =>
       apiRequest("/komting/loans", {
         query: params,
+      }),
+    initiateReturn: (loanId) =>
+      apiRequest(`/komting/loans/${encodeURIComponent(loanId)}/return`, {
+        method: "POST",
       }),
   },
 
@@ -180,10 +216,27 @@ export const apiServices: ServiceRegistry = {
   },
 
   admin: {
+    previewLateQr:qrPayload=>apiRequest("/staff/qr/validate",{method:"POST",body:{action:"LATE_PICKUP",qr_payload:qrPayload}}),
+    previewLatePickup:(id,qrPayload)=>apiRequest(`/admin/bookings/${encodeURIComponent(id)}/late-pickup/preview`,{method:"POST",body:{qr_payload:qrPayload}}),
+    confirmLatePickup:(id,payload,idempotencyKey)=>apiRequest(`/admin/bookings/${encodeURIComponent(id)}/late-pickup`,{method:"POST",body:payload,idempotencyKey}),
+    inviteStaff: (payload, idempotencyKey) => apiRequest("/admin/staff", { method: "POST", body: payload, idempotencyKey }),
+    listStaffProvisioning: () => apiRequest("/admin/staff/provisioning"),
+    getStaffProvisioning: id => apiRequest(`/admin/staff/provisioning/${encodeURIComponent(id)}`),
+    retryStaffProvisioning: (id, resend = false) => apiRequest(`/admin/staff/provisioning/${encodeURIComponent(id)}/retry`, { method: "POST", body: { resend } }),
+    updateStaff:(id,body,idempotencyKey)=>apiRequest(`/admin/staff/${encodeURIComponent(id)}`,{method:"PATCH",body,idempotencyKey}),
+    activateStaff:(id,body,idempotencyKey)=>apiRequest(`/admin/staff/${encodeURIComponent(id)}/activate`,{method:"POST",body,idempotencyKey}),
+    deactivateStaff:(id,body,idempotencyKey)=>apiRequest(`/admin/staff/${encodeURIComponent(id)}/deactivate`,{method:"POST",body,idempotencyKey}),
+    listClasses:(params)=>apiRequest("/admin/classes",{query:params}),
+    saveClass:(id,body,idempotencyKey)=>apiRequest(id?`/admin/classes/${encodeURIComponent(id)}`:"/admin/classes",{method:id?"PATCH":"POST",body,idempotencyKey}),
+    listAcademicPeriods:(params)=>apiRequest("/admin/academic-periods",{query:params}),
+    saveAcademicPeriod:(id,body,idempotencyKey)=>apiRequest(id?`/admin/academic-periods/${encodeURIComponent(id)}`:"/admin/academic-periods",{method:id?"PATCH":"POST",body,idempotencyKey}),
+    listStaff: (params) => apiRequest("/admin/staff", { query: params }),
     getKomtingDashboard: () => apiRequest("/komting/dashboard"),
     getStaffDashboard: () => apiRequest("/staff/dashboard"),
-    correctTransaction: (transactionId, payload) =>
+    getCorrectionContext: transactionId => apiRequest(`/admin/transactions/${encodeURIComponent(transactionId)}/corrections`),
+    correctTransaction: (transactionId, payload, idempotencyKey) =>
       apiRequest(`/admin/transactions/${encodeURIComponent(transactionId)}/corrections`, {
+        idempotencyKey,
         method: "POST",
         body: payload,
       }),

@@ -1,3 +1,6 @@
+import type {StaffAccountResult,ClassItem,AcademicPeriodItem,ClassPayload,AcademicPeriodPayload,CatalogListQuery} from "@/types/admin-management";
+import type {LatePickupPayload,LatePickupPreview,LatePickupResult} from "@/types/late-pickup";
+import type { CorrectionContext, CorrectionPayload, CorrectionResult } from "@/types/transaction-corrections";
 import type {
   ApiActionResult,
   ApiListResponse,
@@ -5,12 +8,20 @@ import type {
   ListQueryParams,
 } from "@/lib/api/types";
 import type {
+  StaffInvitationPayload,
+  StaffProvisioningSummary,
+  AdminStaffListItem,
+  AdminStaffListQuery,
+  AdminKomtingAssignmentDetail,
+  AdminKomtingAssignmentListItem,
+  AssignmentStatus,
   AuditLogEntry,
   AvailabilityResult,
   Booking,
   BookingStatus,
   HandoverActorType,
   KomtingApplication,
+  KomtingDashboardSummary,
   Loan,
   LoanStatus,
   MaintenanceRecord,
@@ -20,6 +31,7 @@ import type {
   ProjectorPhysicalStatus,
   QRActionType,
   ReturnInspection,
+  StaffDashboardSummary,
   UserProfile,
 } from "@/types/domain";
 
@@ -28,8 +40,26 @@ export interface AuthSession {
   expires_at?: string;
 }
 
+export interface AuthCredentials {
+  email: string;
+  password: string;
+}
+
+export interface EmailVerificationParams {
+  token?: string;
+  token_hash?: string;
+  type?: string;
+}
+
+export interface EmailVerificationResult {
+  verified: boolean;
+  message: string;
+}
+
 export interface AuthService {
   getSession(): Promise<AuthSession | null>;
+  signInWithPassword(credentials: AuthCredentials): Promise<AuthSession>;
+  verifyEmail(params: EmailVerificationParams): Promise<EmailVerificationResult>;
   signOut(): Promise<void>;
 }
 
@@ -67,7 +97,8 @@ export interface ApplicationService {
   ): Promise<ApiSingleResponse<KomtingApplication>>;
   approveReplacement(
     applicationId: string,
-    payload: { admin_note?: string | null }
+    payload: { admin_note?: string | null },
+    idempotencyKey: string
   ): Promise<
     ApiSingleResponse<{
       application_id: string;
@@ -79,6 +110,16 @@ export interface ApplicationService {
     assignmentId: string,
     payload: { reason: string }
   ): Promise<ApiSingleResponse<ApiActionResult>>;
+  listAssignments(
+    params?: ListQueryParams & {
+      status?: AssignmentStatus;
+      class_name?: string;
+      search?: string;
+    }
+  ): Promise<ApiListResponse<AdminKomtingAssignmentListItem>>;
+  getAssignmentDetail(
+    assignmentId: string
+  ): Promise<ApiSingleResponse<AdminKomtingAssignmentDetail>>;
 }
 
 export interface ProjectorService {
@@ -99,11 +140,17 @@ export interface ProjectorService {
   deactivateProjector(projectorId: string): Promise<ApiSingleResponse<Projector>>;
 }
 
+export interface AvailabilityCheckParams {
+  projector_id: string;
+  date: string;
+  start_time?: string;
+  estimated_return_at?: string;
+}
+
 export interface AvailabilityService {
-  checkAvailability(params: {
-    projector_id: string;
-    date: string;
-  }): Promise<ApiSingleResponse<AvailabilityResult>>;
+  checkAvailability(
+    params: AvailabilityCheckParams
+  ): Promise<ApiSingleResponse<AvailabilityResult>>;
 }
 
 export interface CreateBookingPayload {
@@ -124,12 +171,24 @@ export interface BookingService {
   getKomtingBooking(bookingId: string): Promise<ApiSingleResponse<Booking>>;
   cancelKomtingBooking(
     bookingId: string,
-    payload: { reason: string }
+    payload: { reason: string },
+    idempotencyKey?: string
   ): Promise<ApiSingleResponse<Booking>>;
   listStaffBookings(
     params?: ListQueryParams & { date?: string; status?: BookingStatus }
   ): Promise<ApiListResponse<Booking>>;
   getStaffBooking(bookingId: string): Promise<ApiSingleResponse<Booking>>;
+}
+
+export interface KomtingReturnInitiationResult {
+  loan_id: string;
+  booking_id: string;
+  booking_code: string;
+  projector_name: string;
+  qr_payload: string;
+  qr_token_hash: string;
+  expires_at: string;
+  instructions: string;
 }
 
 export interface LoanService {
@@ -154,6 +213,9 @@ export interface LoanService {
   listKomtingLoans(
     params?: ListQueryParams & { status?: LoanStatus }
   ): Promise<ApiListResponse<Loan>>;
+  initiateReturn(
+    loanId: string
+  ): Promise<ApiSingleResponse<KomtingReturnInitiationResult>>;
 }
 
 export interface QrValidationResponse {
@@ -230,15 +292,26 @@ export interface OperatingHoursService {
 }
 
 export interface AdminService {
-  getKomtingDashboard(): Promise<ApiSingleResponse<Record<string, unknown>>>;
-  getStaffDashboard(): Promise<ApiSingleResponse<Record<string, unknown>>>;
-  correctTransaction(
-    transactionId: string,
-    payload: {
-      reason: string;
-      correction: { field: string; new_value: unknown };
-    }
-  ): Promise<ApiSingleResponse<ApiActionResult>>;
+  updateStaff(id:string,payload:{full_name:string;expected_value:string},key:string):Promise<ApiSingleResponse<StaffAccountResult>>;
+  activateStaff(id:string,payload:{reason:string;confirmed:true},key:string):Promise<ApiSingleResponse<StaffAccountResult>>;
+  deactivateStaff(id:string,payload:{reason:string;confirmed:true},key:string):Promise<ApiSingleResponse<StaffAccountResult>>;
+  listClasses(params?:CatalogListQuery):Promise<ApiListResponse<ClassItem>>;
+  saveClass(id:string|null,payload:ClassPayload,key:string):Promise<ApiSingleResponse<{record:ClassItem;audit_log_id:string}>>;
+  listAcademicPeriods(params?:CatalogListQuery):Promise<ApiListResponse<AcademicPeriodItem>>;
+  saveAcademicPeriod(id:string|null,payload:AcademicPeriodPayload,key:string):Promise<ApiSingleResponse<{record:AcademicPeriodItem;audit_log_id:string}>>;
+
+  previewLateQr(qrPayload:string):Promise<ApiSingleResponse<LatePickupPreview>>;
+  previewLatePickup(bookingId:string,qrPayload:string):Promise<ApiSingleResponse<LatePickupPreview>>;
+  confirmLatePickup(bookingId:string,payload:LatePickupPayload,idempotencyKey:string):Promise<ApiSingleResponse<LatePickupResult>>;
+  inviteStaff(payload: StaffInvitationPayload, idempotencyKey: string): Promise<ApiSingleResponse<StaffProvisioningSummary>>;
+  listStaffProvisioning(): Promise<ApiSingleResponse<StaffProvisioningSummary[]>>;
+  getStaffProvisioning(id: string): Promise<ApiSingleResponse<StaffProvisioningSummary>>;
+  retryStaffProvisioning(id: string, resend?: boolean): Promise<ApiSingleResponse<StaffProvisioningSummary>>;
+  listStaff(params?: AdminStaffListQuery): Promise<ApiListResponse<AdminStaffListItem>>;
+  getKomtingDashboard(): Promise<ApiSingleResponse<KomtingDashboardSummary>>;
+  getStaffDashboard(): Promise<ApiSingleResponse<StaffDashboardSummary>>;
+  getCorrectionContext(transactionId: string): Promise<ApiSingleResponse<CorrectionContext>>;
+  correctTransaction(transactionId: string, payload: CorrectionPayload, idempotencyKey: string): Promise<ApiSingleResponse<CorrectionResult>>;
 }
 
 export interface AuditLogService {

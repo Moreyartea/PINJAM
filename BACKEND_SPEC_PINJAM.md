@@ -755,7 +755,7 @@ Pada pukul 00:00 waktu Jakarta pada tanggal booking:
 
 ### 14.3 Pickup reminder
 
-- Jadwal pengiriman reminder perlu diputuskan.
+- Disetujui Tahap4B: satu reminder dalam rentang30menit sebelum start_at sampai sebelum start_at; tidak catch-up setelah waktu mulai.
 - Hanya kirim untuk booking yang masih `CONFIRMED` dan relevan.
 - Gunakan deduplication key per booking dan jenis reminder.
 
@@ -764,7 +764,7 @@ Pada pukul 00:00 waktu Jakarta pada tanggal booking:
 - Jika `estimated_return_at` terlewati dan loan masih `ACTIVE`, kirim email pengingat kepada komting.
 - Jangan otomatis menutup loan.
 - Jangan mengubah status fisik unit dari `BORROWED`.
-- Deduplikasi reminder sesuai kebijakan yang disepakati.
+- Default PRD§7.12: satu reminder saat pertama terdeteksi melewati estimasi; pengingat lanjutan tidak diaktifkan. Deduplikasi per loan dengan outbox key dan audit marker persisten.
 
 ### 14.5 Email outbox worker
 
@@ -1042,7 +1042,7 @@ Poin berikut harus disepakati, bukan ditebak:
 5. Detail replacement response window jika ada.
 6. Batas pembatalan booking oleh komting.
 7. Detail pembukaan lebih awal dan perubahan jam tutup.
-8. Jadwal pickup reminder dan overdue reminder.
+8. [TERPUTUS Tahap4B] Pickup30menit sebelum waktu mulai satu kali; overdue satu kali saat pertama terdeteksi melewati estimasi; recurring tidak diaktifkan.
 9. Masa berlaku dan lifecycle QR token yang sama untuk pickup/return.
 10. Daftar field yang boleh dikoreksi ADMIN.
 11. Kebijakan rate limit.

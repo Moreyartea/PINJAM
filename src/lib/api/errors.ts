@@ -1,6 +1,16 @@
 import type { ApiErrorCode, ApiErrorDetail, ApiErrorResponse } from "@/lib/api/types";
 
 const ERROR_MESSAGES: Record<string, string> = {
+  TRANSACTION_NOT_FOUND: "Transaksi loan tidak ditemukan.",
+  CORRECTION_FIELD_NOT_ALLOWED: "Field tidak diizinkan untuk dikoreksi.",
+  CORRECTION_NOT_ALLOWED: "Koreksi tidak diizinkan pada kondisi transaksi ini.",
+  CORRECTION_CONFLICT: "Nilai sudah berubah. Muat ulang context koreksi.",
+  CORRECTION_NO_CHANGE: "Nilai baru sama dengan nilai tersimpan.",
+  IDEMPOTENCY_KEY_EXPIRED: "Idempotency-Key kedaluwarsa. Periksa transaksi sebelum tindakan baru.",
+  TRANSACTION_CONFLICT: "Transaksi berkonflik. Muat ulang data dan periksa hasil sebelumnya.",
+  TRANSACTION_SERVICE_UNAVAILABLE: "Layanan koreksi transaksi belum tersedia.",
+  LATE_PICKUP_NOT_ELIGIBLE: "Booking tidak memenuhi syarat pickup terlambat.",
+  LATE_PICKUP_WINDOW_CLOSED: "Batas pickup terlambat sudah ditutup.",
   AUTH_REQUIRED: "Sesi login tidak valid atau telah berakhir. Silakan login kembali.",
   FORBIDDEN: "Anda tidak memiliki izin untuk mengakses fitur ini.",
   ACCOUNT_NOT_ACTIVE: "Akun Anda belum aktif atau sedang dinonaktifkan.",
