@@ -1459,6 +1459,10 @@ POST /api/v1/admin/projectors/{projector_id}/deactivate
 
 Field dan aturan perubahan harus dibatasi pada data inventaris yang diizinkan. Perubahan status fisik tidak boleh melewati validasi transaksi aktif.
 
+**Draft027 — FR-008/FR-024 (belum diterapkan remote):** create dan edit proyektor masing-masing memakai satu RPC service-only. Pemeriksaan ADMIN ACTIVE diulang dan dikunci di SQL; perubahan inventaris dan audit PROJECTOR_CREATED/PROJECTOR_UPDATED commit bersama. Jika audit gagal, perubahan row dan observasi fisik yang terkait rollback. PATCH mengunci row sebelum membaca before_data; field yang tidak dikirim dipertahankan.
+
+Path, body, DTO, allowlist, normalisasi dan validasi existing tetap sama; tidak ada CAS, reason atau Idempotency-Key baru. Duplicate asset tetap409 INVALID_REQUEST, unit tidak ditemukan404 PROJECTOR_NOT_FOUND. Konflik PostgreSQL409 TRANSACTION_CONFLICT; RPC belum tersedia503 TRANSACTION_SERVICE_UNAVAILABLE tanpa fallback REST. Respons kosong/transport/timeout ambigu503 TRANSACTION_OUTCOME_UNKNOWN: periksa daftar/detail dan audit sebelum mencoba kembali; jangan retry otomatis. Detail: [INVENTORY_ATOMIC_AUDIT_IMPLEMENTATION.md](INVENTORY_ATOMIC_AUDIT_IMPLEMENTATION.md).
+
 ---
 
 ## 12. Endpoint — Jam operasional

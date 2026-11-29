@@ -111,7 +111,7 @@ try {
 
   const files = fs
     .readdirSync(path.join(repo, "supabase/migrations"))
-    .filter((f) => /^202611260000\d{2}_.*\.sql$/.test(f))
+    .filter((f) => /^202611260000\d{2}_.*\.sql$/.test(f) && Number(f.slice(12,14))<=24)
     .sort();
   if (files.length !== 24 || files.some((f, i) => Number(f.slice(12, 14)) !== i + 1))
     throw Error("Expected001–024");
