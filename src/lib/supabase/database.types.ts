@@ -661,6 +661,8 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      rpc_staff_start_maintenance: {Args:{p_projector:string;p_actor:string;p_reason:string;p_note:string|null;p_request:string;p_generation:number};Returns:Json};
+      rpc_staff_complete_maintenance: {Args:{p_maintenance:string;p_actor:string;p_resolution:string;p_available:boolean;p_request:string;p_generation:number};Returns:Json};
       rpc_admin_catalog: {Args:{p_kind:string;p_id:string|null;p_actor:string;p_data:Json;p_key:string;p_request:string};Returns:Json};
       rpc_komting_submit_application: {Args:{p_user:string;p_student:string;p_class:string;p_photo:string;p_request:string};Returns:Json};
       rpc_admin_manage_staff: { Args: {p_user:string;p_actor:string;p_action:string;p_data:Json;p_key:string;p_request:string}; Returns:Json };

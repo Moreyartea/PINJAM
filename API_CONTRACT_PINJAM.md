@@ -1449,6 +1449,10 @@ Request:
 
 Hanya STAFF/ADMIN yang berwenang dapat menyatakan unit layak digunakan. Backend harus memastikan unit tidak sedang memiliki loan aktif sebelum mengubahnya menjadi `AVAILABLE`.
 
+**Implementasi atomik draft026 (belum diterapkan remote):** start/complete masing-masing menggunakan satu RPC, termasuk audit. Saat start atau return menghasilkan MAINTENANCE, booking CONFIRMED dengan pickup window atau estimasi pengembalian yang belum berakhir dibatalkan, QR dicabut, dan BOOKING_CANCELLED masuk outbox dalam transaksi yang sama. FULFILLED/terminal tidak diubah. Return AVAILABLE mempertahankan booking mendatang. Bentuk request/response existing tetap sama.
+
+Konflik lock409 `TRANSACTION_CONFLICT` membatalkan seluruh operasi. RPC belum tersedia503 `TRANSACTION_SERVICE_UNAVAILABLE` tanpa fallback REST DML; hasil transport/timeout maintenance ambigu503 `TRANSACTION_OUTCOME_UNKNOWN` wajib diperiksa melalui endpoint baca sebelum mencoba kembali. Tidak ada retry otomatis. Maintenance tidak menambah kewajiban Idempotency-Key; return tetap memakai kontrak idempotency existing. Detail: [MAINTENANCE_ATOMIC_IMPLEMENTATION.md](MAINTENANCE_ATOMIC_IMPLEMENTATION.md).
+
 ### 11.4 Pengelolaan unit oleh ADMIN
 
 ```http

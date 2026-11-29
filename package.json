@@ -18,7 +18,7 @@
     "test:be2": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be2/profile-and-komting.test.ts",
     "test:be3": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be3/inventory-hours-availability.test.ts tests/be3/audit-logs.test.ts tests/be3/admin-staff.test.ts tests/be3/staff-invitation.test.ts",
     "test:be4": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be4/booking-and-loan.test.ts tests/be4/komting-dashboard.test.ts tests/be4/qr-token-read-only.test.ts tests/be4/staff-dashboard.test.ts tests/be4/late-pickup.test.ts",
-    "test:be5": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be5/return-and-inspection.test.ts tests/be5/return-safety.test.ts tests/be5/maintenance.test.ts",
+    "test:be5": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be5/return-and-inspection.test.ts tests/be5/return-safety.test.ts tests/be5/maintenance.test.ts tests/be5/maintenance-atomic.test.ts",
     "test:return:sql:local": "node supabase/tests/run-return-idempotency-local.mjs",
     "test:be6": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be6/email-and-outbox.test.ts",
     "test:auth:live": "node --conditions=react-server --env-file-if-exists=.env.local --import ./tests/register-live-env.mjs --import ./tests/register-paths.mjs --test tests/auth/live-supabase.test.ts",
@@ -36,7 +36,8 @@
     "test:reminders": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be4/reminders.test.ts",
     "test:reminders:sql:local": "node supabase/tests/run-reminders-local.mjs",
     "test:backend-final:sql:local": "node supabase/tests/run-backend-final-local.mjs",
-    "test:backend-final": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/admin/final-management.test.ts"
+    "test:backend-final": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/admin/final-management.test.ts",
+    "test:maintenance:sql:local": "node supabase/tests/run-maintenance-atomic-local.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

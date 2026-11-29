@@ -41,6 +41,7 @@ export interface MaintenanceRepository {
     note?: string | null;
     staffUserId: string;
     staffRole: "STAFF" | "ADMIN";
+    staffGeneration?: number;
     requestId: string;
   }): Promise<MaintenanceRecord>;
 
@@ -50,6 +51,7 @@ export interface MaintenanceRepository {
     setProjectorAvailable: boolean;
     staffUserId: string;
     staffRole: "STAFF" | "ADMIN";
+    staffGeneration?: number;
     requestId: string;
   }): Promise<MaintenanceRecord>;
 }
@@ -67,6 +69,79 @@ function parseJsonObject(rawBody: unknown): Record<string, unknown> {
     });
   }
   return rawBody as Record<string, unknown>;
+}
+
+export function decodeMaintenanceRpc(
+  data: unknown,
+  error: { code?: string; message: string } | null
+): MaintenanceRecord {
+  if (error) {
+    if (["55P03", "40P01", "40001"].includes(error.code ?? ""))
+      throw new AuthError({
+        status: 409,
+        code: "TRANSACTION_CONFLICT",
+        message: "Resource sedang diproses. Periksa status sebelum mencoba lagi.",
+      });
+    const statuses: Record<string, number> = {
+      FORBIDDEN: 403,
+      PROJECTOR_NOT_FOUND: 404,
+      MAINTENANCE_NOT_FOUND: 404,
+      PROJECTOR_INACTIVE: 400,
+      PROJECTOR_BORROWED: 409,
+      ACTIVE_LOAN_EXISTS: 409,
+      MAINTENANCE_ALREADY_ACTIVE: 409,
+      MAINTENANCE_ALREADY_COMPLETED: 409,
+      INVALID_REQUEST: 400,
+    };
+    for (const [code, status] of Object.entries(statuses))
+      if (error.message.includes(`PINJAM_MAINTENANCE:${code}`))
+        throw new AuthError({ status, code, message: `Operasi maintenance ditolak (${code}).` });
+    if (["PGRST202", "42883", "42P01", "42703"].includes(error.code ?? ""))
+      throw new AuthError({
+        status: 503,
+        code: "TRANSACTION_SERVICE_UNAVAILABLE",
+        message: "RPC maintenance belum tersedia.",
+      });
+    if (!error.code || error.code === "57014")
+      throw new AuthError({
+        status: 503,
+        code: "TRANSACTION_OUTCOME_UNKNOWN",
+        message:
+          "Hasil maintenance belum dapat dipastikan. Periksa daftar maintenance dan status unit; jangan ulang otomatis.",
+      });
+    throw new AuthError({
+      status: 500,
+      code: "DATABASE_ERROR",
+      message: "Transaksi maintenance gagal dan tidak diselesaikan.",
+    });
+  }
+  if (
+    !data ||
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    !("id" in data) ||
+    typeof data.id !== "string" ||
+    !("projector_id" in data) ||
+    typeof data.projector_id !== "string" ||
+    !("status" in data) ||
+    !["IN_PROGRESS", "COMPLETED"].includes(String(data.status))
+  )
+    throw new AuthError({
+      status: 503,
+      code: "TRANSACTION_OUTCOME_UNKNOWN",
+      message: "Periksa status maintenance sebelum mencoba kembali.",
+    });
+  const r = data as MaintenanceRecordRow;
+  return {
+    id: r.id,
+    projector_id: r.projector_id,
+    reason: r.reason,
+    note: r.note,
+    status: r.status,
+    started_at: r.started_at,
+    resolution_note: r.resolution_note,
+    completed_at: r.completed_at,
+  };
 }
 
 export function createSupabaseMaintenanceRepository(
@@ -136,283 +211,52 @@ export function createSupabaseMaintenanceRepository(
     },
 
     async startMaintenance(params) {
-      // 1. Fetch projector and check status
-      const { data: projector, error: projErr } = await admin
-        .from("projectors")
-        .select("*")
-        .eq("id", params.projectorId)
-        .maybeSingle();
-
-      if (projErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal memeriksa status proyektor: ${projErr.message}`,
-        });
-      }
-
-      if (!projector) {
-        throw new AuthError({
-          status: 404,
-          code: "PROJECTOR_NOT_FOUND",
-          message: "Unit proyektor tidak ditemukan.",
-          details: [{ field: "projectorId", reason: "NOT_FOUND" }],
-        });
-      }
-
-      if (!projector.is_active) {
-        throw new AuthError({
-          status: 400,
-          code: "PROJECTOR_INACTIVE",
-          message: "Proyektor tidak aktif dan tidak dapat dimasukkan ke maintenance.",
-          details: [{ field: "projectorId", reason: "INACTIVE" }],
-        });
-      }
-
-      if (projector.physical_status === "BORROWED") {
-        throw new AuthError({
-          status: 409,
-          code: "PROJECTOR_BORROWED",
-          message: "Proyektor sedang dipinjam dan tidak dapat dimasukkan ke status maintenance.",
-          details: [{ field: "physical_status", reason: "ALREADY_BORROWED" }],
-        });
-      }
-
-      // 2. Check no active loan on this projector
-      const { data: activeLoans, error: loanErr } = await admin
-        .from("loans")
-        .select("id")
-        .eq("projector_id", params.projectorId)
-        .eq("status", "ACTIVE")
-        .limit(1);
-
-      if (loanErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal memeriksa pinjaman aktif: ${loanErr.message}`,
-        });
-      }
-
-      if (activeLoans && activeLoans.length > 0) {
-        throw new AuthError({
-          status: 409,
-          code: "ACTIVE_LOAN_EXISTS",
-          message: "Proyektor memiliki pinjaman aktif dan tidak dapat dimasukkan ke status maintenance.",
-          details: [{ field: "projectorId", reason: "ACTIVE_LOAN_EXISTS" }],
-        });
-      }
-
-      // 3. Check no active maintenance record on this projector
-      const { data: activeMaint, error: maintCheckErr } = await admin
-        .from("maintenance_records")
-        .select("id")
-        .eq("projector_id", params.projectorId)
-        .eq("status", "IN_PROGRESS")
-        .limit(1);
-
-      if (maintCheckErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal memeriksa catatan maintenance aktif: ${maintCheckErr.message}`,
-        });
-      }
-
-      if (activeMaint && activeMaint.length > 0) {
-        throw new AuthError({
-          status: 409,
-          code: "MAINTENANCE_ALREADY_ACTIVE",
-          message: "Unit proyektor sudah dalam status pemeliharaan (IN_PROGRESS).",
-          details: [{ field: "projectorId", reason: "ALREADY_IN_MAINTENANCE" }],
-        });
-      }
-
-      // 4. Update projector status to MAINTENANCE first (satisfies verify_maintenance_against_projector trigger)
-      const { error: updateProjErr } = await admin
-        .from("projectors")
-        .update({ physical_status: "MAINTENANCE" })
-        .eq("id", params.projectorId);
-
-      if (updateProjErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal memperbarui status fisik proyektor ke MAINTENANCE: ${updateProjErr.message}`,
-        });
-      }
-
-      // 5. Insert maintenance record
-      const nowIso = new Date().toISOString();
-      const { data: record, error: insertErr } = await admin
-        .from("maintenance_records")
-        .insert({
-          projector_id: params.projectorId,
-          reason: params.reason.trim(),
-          note: params.note?.trim() || null,
-          status: "IN_PROGRESS",
-          created_by: params.staffUserId,
-          started_at: nowIso,
+      const { data, error } = await admin
+        .rpc("rpc_staff_start_maintenance", {
+          p_projector: params.projectorId,
+          p_actor: params.staffUserId,
+          p_reason: params.reason,
+          p_note: params.note ?? null,
+          p_request: params.requestId,
+          p_generation: params.staffGeneration ?? 0,
         })
-        .select("*")
-        .single();
-
-      if (insertErr || !record) {
-        // Revert projector status back if insert fails
-        await admin
-          .from("projectors")
-          .update({ physical_status: projector.physical_status })
-          .eq("id", params.projectorId);
-
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal menyimpan catatan maintenance: ${insertErr?.message ?? "unknown"}`,
-        });
-      }
-
-      // 6. Record audit log
-      await admin.from("audit_logs").insert({
-        actor_user_id: params.staffUserId,
-        actor_role: params.staffRole,
-        actor_source: "API",
-        action: "PROJECTOR_MAINTENANCE",
-        entity_type: "PROJECTOR",
-        entity_id: params.projectorId,
-        before_data: {
-          physical_status: projector.physical_status,
-        },
-        after_data: {
-          physical_status: "MAINTENANCE",
-          maintenance_id: record.id,
-          reason: record.reason,
-          note: record.note,
-        },
-        request_id: params.requestId,
-      });
-
-      return {
-        id: record.id,
-        projector_id: record.projector_id,
-        reason: record.reason,
-        note: record.note,
-        status: record.status as MaintenanceStatus,
-        started_at: record.started_at,
-        resolution_note: record.resolution_note,
-        completed_at: record.completed_at,
-      };
-    },
-
-    async completeMaintenance(params) {
-      // 1. Fetch maintenance record
-      const { data: maintRecord, error: maintErr } = await admin
-        .from("maintenance_records")
-        .select("*")
-        .eq("id", params.maintenanceId)
-        .maybeSingle();
-
-      if (maintErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal mencari catatan maintenance: ${maintErr.message}`,
-        });
-      }
-
-      if (!maintRecord) {
-        throw new AuthError({
-          status: 404,
-          code: "MAINTENANCE_NOT_FOUND",
-          message: "Catatan maintenance tidak ditemukan.",
-          details: [{ field: "maintenanceId", reason: "NOT_FOUND" }],
-        });
-      }
-
-      if (maintRecord.status !== "IN_PROGRESS") {
-        throw new AuthError({
-          status: 409,
-          code: "MAINTENANCE_ALREADY_COMPLETED",
-          message: "Catatan pemeliharaan sudah selesai sebelumnya.",
-          details: [{ field: "status", reason: "ALREADY_COMPLETED" }],
-        });
-      }
-
-      const nowIso = new Date().toISOString();
-
-      // 2. Update maintenance record to COMPLETED
-      const { data: updatedRecord, error: updateErr } = await admin
-        .from("maintenance_records")
-        .update({
-          status: "COMPLETED",
-          resolution_note: params.resolutionNote.trim(),
-          completed_by: params.staffUserId,
-          completed_at: nowIso,
-        })
-        .eq("id", params.maintenanceId)
-        .select("*")
-        .single();
-
-      if (updateErr || !updatedRecord) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal menyelesaikan catatan maintenance: ${updateErr?.message ?? "unknown"}`,
-        });
-      }
-
-      // 3. If setProjectorAvailable, verify no active loan and set AVAILABLE
-      if (params.setProjectorAvailable) {
-        const { data: activeLoans } = await admin
-          .from("loans")
-          .select("id")
-          .eq("projector_id", maintRecord.projector_id)
-          .eq("status", "ACTIVE")
-          .limit(1);
-
-        if (!activeLoans || activeLoans.length === 0) {
-          const { error: projUpErr } = await admin
-            .from("projectors")
-            .update({ physical_status: "AVAILABLE" })
-            .eq("id", maintRecord.projector_id);
-
-          if (projUpErr) {
-            console.error("Gagal memperbarui status proyektor ke AVAILABLE:", projUpErr);
+        .abortSignal(AbortSignal.timeout(15000))
+        .then(
+          (result) => result,
+          () => {
+            throw new AuthError({
+              status: 503,
+              code: "TRANSACTION_OUTCOME_UNKNOWN",
+              message:
+                "Hasil maintenance belum dapat dipastikan. Periksa status sebelum mencoba kembali.",
+            });
           }
-        }
-      }
-
-      // 4. Record audit log
-      await admin.from("audit_logs").insert({
-        actor_user_id: params.staffUserId,
-        actor_role: params.staffRole,
-        actor_source: "API",
-        action: "MAINTENANCE_COMPLETED",
-        entity_type: "MAINTENANCE",
-        entity_id: params.maintenanceId,
-        before_data: {
-          status: "IN_PROGRESS",
-          projector_id: maintRecord.projector_id,
-        },
-        after_data: {
-          status: "COMPLETED",
-          resolution_note: updatedRecord.resolution_note,
-          completed_by: params.staffUserId,
-          completed_at: nowIso,
-          set_projector_available: params.setProjectorAvailable,
-        },
-        request_id: params.requestId,
-      });
-
-      return {
-        id: updatedRecord.id,
-        projector_id: updatedRecord.projector_id,
-        reason: updatedRecord.reason,
-        note: updatedRecord.note,
-        status: updatedRecord.status as MaintenanceStatus,
-        started_at: updatedRecord.started_at,
-        resolution_note: updatedRecord.resolution_note,
-        completed_at: updatedRecord.completed_at,
-      };
+        );
+      return decodeMaintenanceRpc(data, error);
+    },
+    async completeMaintenance(params) {
+      const { data, error } = await admin
+        .rpc("rpc_staff_complete_maintenance", {
+          p_maintenance: params.maintenanceId,
+          p_actor: params.staffUserId,
+          p_resolution: params.resolutionNote,
+          p_available: params.setProjectorAvailable,
+          p_request: params.requestId,
+          p_generation: params.staffGeneration ?? 0,
+        })
+        .abortSignal(AbortSignal.timeout(15000))
+        .then(
+          (result) => result,
+          () => {
+            throw new AuthError({
+              status: 503,
+              code: "TRANSACTION_OUTCOME_UNKNOWN",
+              message:
+                "Hasil maintenance belum dapat dipastikan. Periksa status sebelum mencoba kembali.",
+            });
+          }
+        );
+      return decodeMaintenanceRpc(data, error);
     },
   };
 }
@@ -505,6 +349,12 @@ export async function startStaffMaintenance(
     note = body.note ? (body.note as string).trim() || null : null;
   }
 
+  if (!["STAFF", "ADMIN"].includes(context.user.role) || context.user.account_status !== "ACTIVE")
+    throw new AuthError({
+      status: 403,
+      code: "FORBIDDEN",
+      message: "STAFF/ADMIN aktif diperlukan.",
+    });
   const staffRole = context.user.role === "ADMIN" ? "ADMIN" : "STAFF";
 
   return repository.startMaintenance({
@@ -513,6 +363,7 @@ export async function startStaffMaintenance(
     note,
     staffUserId: context.user.id,
     staffRole,
+    staffGeneration: context.rawUser.staff_access_generation ?? 0,
     requestId,
   });
 }
@@ -561,6 +412,12 @@ export async function completeStaffMaintenance(
     setProjectorAvailable = body.set_projector_available;
   }
 
+  if (!["STAFF", "ADMIN"].includes(context.user.role) || context.user.account_status !== "ACTIVE")
+    throw new AuthError({
+      status: 403,
+      code: "FORBIDDEN",
+      message: "STAFF/ADMIN aktif diperlukan.",
+    });
   const staffRole = context.user.role === "ADMIN" ? "ADMIN" : "STAFF";
 
   return repository.completeMaintenance({
@@ -569,6 +426,7 @@ export async function completeStaffMaintenance(
     setProjectorAvailable,
     staffUserId: context.user.id,
     staffRole,
+    staffGeneration: context.rawUser.staff_access_generation ?? 0,
     requestId,
   });
 }
