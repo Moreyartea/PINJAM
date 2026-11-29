@@ -11,9 +11,9 @@ if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-service-role-key";
 }
 
-import { GET as listMaintenanceRoute } from "@/app/api/v1/staff/maintenance/route";
-import { POST as startMaintenanceRoute } from "@/app/api/v1/staff/projectors/[projectorId]/maintenance/route";
-import { POST as completeMaintenanceRoute } from "@/app/api/v1/staff/maintenance/[maintenanceId]/complete/route";
+import { handleGet as listMaintenanceRoute } from "@/app/api/v1/staff/maintenance/handler";
+import { handlePost as startMaintenanceRoute } from "@/app/api/v1/staff/projectors/[projectorId]/maintenance/handler";
+import { handlePost as completeMaintenanceRoute } from "@/app/api/v1/staff/maintenance/[maintenanceId]/complete/handler";
 import type { AuthClientLike, SessionDependencies } from "@/lib/auth/session";
 import type { AuthUserRepository, SupabaseAuthIdentity } from "@/lib/auth/types";
 import type {

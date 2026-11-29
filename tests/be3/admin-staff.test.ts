@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { handleGet } from "@/app/api/v1/admin/staff/route";
+import { handleGet } from "@/app/api/v1/admin/staff/handler";
 import { AuthError } from "@/lib/auth/errors";
 import type { SessionDependencies } from "@/lib/auth/session";
 import type { PublicUserRow } from "@/lib/supabase/database.types";

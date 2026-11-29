@@ -11,10 +11,10 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run test:unit:be && npm run test:unit:fe",
-    "test:unit:be": "npm run test:auth && npm run test:be2 && npm run test:be3 && npm run test:be4 && npm run test:be5 && npm run test:be6 && npm run test:mod14 && npm run test:booking-expiry && npm run test:reminders && npm run test:backend-final",
+    "test:unit:be": "npm run test:auth && npm run test:be2 && npm run test:be3 && npm run test:be4 && npm run test:be5 && npm run test:be6 && npm run test:mod14 && npm run test:booking-expiry && npm run test:reminders && npm run test:backend-final && npm run test:rate-limit",
     "test:unit:fe": "vitest run",
     "test:watch": "vitest",
-    "test:auth": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/auth/env-and-clients.test.ts tests/auth/session-sync-and-guards.test.ts",
+    "test:auth": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/auth/env-and-clients.test.ts tests/auth/session-sync-and-guards.test.ts tests/auth/rate-limit-provider.test.ts",
     "test:be2": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be2/profile-and-komting.test.ts",
     "test:be3": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be3/inventory-hours-availability.test.ts tests/be3/audit-logs.test.ts tests/be3/admin-staff.test.ts tests/be3/staff-invitation.test.ts",
     "test:be4": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be4/booking-and-loan.test.ts tests/be4/komting-dashboard.test.ts tests/be4/qr-token-read-only.test.ts tests/be4/staff-dashboard.test.ts tests/be4/late-pickup.test.ts",
@@ -36,7 +36,9 @@
     "test:reminders": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/be4/reminders.test.ts",
     "test:reminders:sql:local": "node supabase/tests/run-reminders-local.mjs",
     "test:backend-final:sql:local": "node supabase/tests/run-backend-final-local.mjs",
-    "test:backend-final": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/admin/final-management.test.ts"
+    "test:backend-final": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/admin/final-management.test.ts",
+    "test:rate-limit": "node --conditions=react-server --import ./tests/register-paths.mjs --test tests/rate-limit/*.test.ts",
+    "test:rate-limit:sql:local": "node supabase/tests/run-rate-limit-local.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
