@@ -27,6 +27,8 @@ import {
   type MockAccountKey,
 } from "@/services/mock/mock-fixtures";
 import type {
+  AccountStatus,
+  AdminKomtingAssignmentListItem,
   AuditLogEntry,
   Booking,
   KomtingApplication,
@@ -60,6 +62,53 @@ const mockLoansStore: Loan[] = MOCK_SIMULATION_LOANS.map((l) => ({ ...l }));
 const mockMaintenanceStore: MaintenanceRecord[] = MOCK_SIMULATION_MAINTENANCE.map((m) => ({
   ...m,
 }));
+const mockAssignmentsStore: AdminKomtingAssignmentListItem[] = [
+  {
+    id: "sim_assign_01",
+    user_id: "sim_user_komting_01",
+    user_name: "Simulasi Komting Aktif",
+    user_email: "komting.aktif@simulasi.local",
+    student_id: "D121211001",
+    class_name: "IF-01",
+    status: "ACTIVE",
+    started_at: "2026-11-20T09:00:00Z",
+    ended_at: null,
+    end_reason: null,
+    active_loans_count: 1,
+    active_bookings_count: 0,
+    created_at: "2026-11-20T09:00:00Z",
+  },
+  {
+    id: "sim_assign_00",
+    user_id: "sim_user_komting_03",
+    user_name: "Simulasi Mantan Komting",
+    user_email: "komting.nonaktif@simulasi.local",
+    student_id: "D121211003",
+    class_name: "IF-02",
+    status: "INACTIVE",
+    started_at: "2026-10-01T08:00:00Z",
+    ended_at: "2026-11-15T10:00:00Z",
+    end_reason: "Mengundurkan diri karena kesibukan akademik",
+    active_loans_count: 0,
+    active_bookings_count: 0,
+    created_at: "2026-10-01T08:00:00Z",
+  },
+  {
+    id: "sim_assign_legacy_01",
+    user_id: "sim_user_komting_legacy",
+    user_name: "Komting Angkatan Lalu",
+    user_email: "legacy.komting@simulasi.local",
+    student_id: "D121201005",
+    class_name: "IF-01",
+    status: "REPLACED",
+    started_at: "2026-02-01T08:00:00Z",
+    ended_at: "2026-11-20T09:00:00Z",
+    end_reason: "Pergantian semester ganjil disetujui",
+    active_loans_count: 0,
+    active_bookings_count: 0,
+    created_at: "2026-02-01T08:00:00Z",
+  },
+];
 const mockQrTokenStore = new Map<string, { booking_id: string }>(
   Object.entries(MOCK_SIMULATION_QR_TOKENS)
 );
@@ -573,10 +622,12 @@ export const mockServices: ServiceRegistry = {
     async deactivateAssignment(assignmentId, payload) {
       await simulateMockRequest();
       requireAdminMock();
-      if (!assignmentId.trim() || assignmentId.trim() === "not_found") {
+      const trimmedId = assignmentId.trim();
+      const target = mockAssignmentsStore.find((a) => a.id === trimmedId);
+      if (!trimmedId || trimmedId === "not_found" || !target) {
         throw new ApiClientError({
           status: 404,
-          code: "PROJECTOR_NOT_FOUND",
+          code: "ASSIGNMENT_NOT_FOUND",
           message: `Assignment komting ${assignmentId || "(kosong)"} tidak ditemukan.`,
           requestId: createMockRequestId(),
         });
@@ -584,12 +635,129 @@ export const mockServices: ServiceRegistry = {
       if (!payload.reason.trim()) {
         throw new ApiClientError({
           status: 422,
-          code: "RETURN_INSPECTION_REQUIRED",
+          code: "INVALID_REQUEST",
           message: "Alasan penonaktifan assignment wajib diisi.",
           requestId: createMockRequestId(),
         });
       }
+      target.status = "INACTIVE";
+      target.ended_at = new Date().toISOString();
+      target.end_reason = payload.reason.trim();
       return wrapMockSingle({ success: true });
+    },
+
+    async listAssignments(params) {
+      const scenario = await simulateMockRequest();
+      requireAdminMock();
+      if (scenario === "empty") {
+        return wrapMockList([], params?.page ?? 1, params?.page_size ?? 20);
+      }
+
+      let filtered = [...mockAssignmentsStore];
+      if (params?.status) {
+        filtered = filtered.filter((item) => item.status === params.status);
+      }
+      if (params?.class_name) {
+        const cls = params.class_name.toLowerCase();
+        filtered = filtered.filter((item) => item.class_name.toLowerCase().includes(cls));
+      }
+      if (params?.search) {
+        const q = params.search.toLowerCase();
+        filtered = filtered.filter(
+          (item) =>
+            item.class_name.toLowerCase().includes(q) ||
+            item.user_name.toLowerCase().includes(q) ||
+            item.user_email.toLowerCase().includes(q) ||
+            (item.student_id && item.student_id.toLowerCase().includes(q))
+        );
+      }
+
+      const page = Math.max(1, params?.page ?? 1);
+      const pageSize = Math.max(1, params?.page_size ?? 20);
+      const totalItems = filtered.length;
+      const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / pageSize);
+      const start = (page - 1) * pageSize;
+      const paged = filtered.slice(start, start + pageSize);
+
+      return {
+        data: paged.map((item) => ({ ...item })),
+        meta: {
+          request_id: createMockRequestId(),
+          pagination: {
+            page,
+            page_size: pageSize,
+            total_items: totalItems,
+            total_pages: totalPages,
+          },
+        },
+      };
+    },
+
+    async getAssignmentDetail(assignmentId) {
+      await simulateMockRequest();
+      requireAdminMock();
+      const trimmedId = assignmentId.trim();
+      const target = mockAssignmentsStore.find((a) => a.id === trimmedId);
+      if (!target || trimmedId === "not_found") {
+        throw new ApiClientError({
+          status: 404,
+          code: "ASSIGNMENT_NOT_FOUND",
+          message: `Penugasan komting ${assignmentId} tidak ditemukan.`,
+          requestId: createMockRequestId(),
+        });
+      }
+
+      const classHistory = mockAssignmentsStore
+        .filter((a) => a.class_name.toLowerCase() === target.class_name.toLowerCase())
+        .map((a) => ({
+          id: a.id,
+          user_id: a.user_id,
+          user_name: a.user_name,
+          status: a.status,
+          started_at: a.started_at,
+          ended_at: a.ended_at,
+          end_reason: a.end_reason,
+        }));
+
+      const activeLoans =
+        target.status === "ACTIVE"
+          ? [
+              {
+                id: "sim_loan_active_01",
+                asset_code: "PRJ-CONC-001",
+                projector_name: "Epson EB-X400",
+                borrowed_at: "2026-11-27T08:30:00Z",
+                due_at: "2026-11-27T16:00:00Z",
+                status: "ACTIVE",
+              },
+            ]
+          : [];
+
+      return wrapMockSingle({
+        id: target.id,
+        class_name: target.class_name,
+        status: target.status,
+        started_at: target.started_at,
+        ended_at: target.ended_at,
+        end_reason: target.end_reason,
+        user: {
+          id: target.user_id,
+          full_name: target.user_name,
+          email: target.user_email,
+          student_id: target.student_id,
+          role: target.status === "ACTIVE" ? "KOMTING" : "MAHASISWA",
+          account_status: "ACTIVE",
+        },
+        created_by: { id: "sim_admin_01", full_name: "Administrator Utama" },
+        ended_by: target.ended_at
+          ? { id: "sim_admin_01", full_name: "Administrator Utama" }
+          : null,
+        active_loans: activeLoans,
+        active_bookings: [],
+        class_history: classHistory,
+        created_at: target.created_at,
+        updated_at: target.started_at,
+      });
     },
   },
 
@@ -1642,6 +1810,39 @@ export const mockServices: ServiceRegistry = {
   },
 
   admin: {
+    async previewLateQr(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Preview late pickup memerlukan backend nyata."});},
+    async previewLatePickup(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Preview late pickup memerlukan backend nyata."});},
+    async confirmLatePickup(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Late pickup tidak disimulasikan sebagai sukses."});},
+    async inviteStaff() { throw new ApiClientError({ status: 503, code: "STAFF_PROVISIONING_UNAVAILABLE", message: "Undangan tidak dikirim pada mode simulasi." }); },
+    async listStaffProvisioning() { await simulateMockRequest(); requireAdminMock(); return wrapMockSingle([]); },
+    async getStaffProvisioning() { throw new ApiClientError({ status: 404, code: "NOT_FOUND" }); },
+    async retryStaffProvisioning() { throw new ApiClientError({ status: 503, code: "STAFF_PROVISIONING_UNAVAILABLE", message: "Undangan tidak dikirim pada mode simulasi." }); },
+    async updateStaff(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Pengelolaan ini memerlukan backend; mutasi tidak disimulasikan sebagai sukses."});},
+    async activateStaff(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Pengelolaan ini memerlukan backend; mutasi tidak disimulasikan sebagai sukses."});},
+    async deactivateStaff(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Pengelolaan ini memerlukan backend; mutasi tidak disimulasikan sebagai sukses."});},
+    async listClasses(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Pengelolaan ini memerlukan backend; mutasi tidak disimulasikan sebagai sukses."});},
+    async saveClass(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Pengelolaan ini memerlukan backend; mutasi tidak disimulasikan sebagai sukses."});},
+    async listAcademicPeriods(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Pengelolaan ini memerlukan backend; mutasi tidak disimulasikan sebagai sukses."});},
+    async saveAcademicPeriod(){throw new ApiClientError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Pengelolaan ini memerlukan backend; mutasi tidak disimulasikan sebagai sukses."});},
+    async listStaff(params) {
+      const scenario = await simulateMockRequest();
+      requireAdminMock();
+      const page = params?.page ?? 1;
+      const pageSize = params?.page_size ?? 20;
+      const search = params?.search?.trim().toLowerCase() ?? "";
+      const rows = Object.values(MOCK_SIMULATION_PROFILES)
+        .filter(profile => profile.role === "STAFF")
+        .filter(profile => !params?.status || profile.account_status === params.status)
+        .filter(profile => !search || profile.full_name.toLowerCase().includes(search) || profile.email.toLowerCase().includes(search))
+        .map(profile => ({ id: profile.id, full_name: profile.full_name, email: profile.email, role: "STAFF" as const, account_status: profile.account_status as AccountStatus, created_at: profile.created_at ?? "2026-11-26T00:00:00Z", updated_at: profile.created_at ?? "2026-11-26T00:00:00Z" }));
+      const sortBy = params?.sort_by ?? "created_at";
+      rows.sort((a, b) => {
+        const compared = a[sortBy].localeCompare(b[sortBy]);
+        return compared ? compared * (params?.sort_order === "asc" ? 1 : -1) : a.id.localeCompare(b.id);
+      });
+      const filtered = scenario === "empty" ? [] : rows;
+      return { data: filtered.slice((page - 1) * pageSize, page * pageSize), meta: { request_id: createMockRequestId(), pagination: { page, page_size: pageSize, total_items: filtered.length, total_pages: Math.ceil(filtered.length / pageSize) } } };
+    },
     async getKomtingDashboard() {
       const scenario = await simulateMockRequest();
       const profile = resolveCurrentMockProfile();
@@ -1708,9 +1909,11 @@ export const mockServices: ServiceRegistry = {
       });
     },
 
+    async getCorrectionContext() {
+      throw new ApiClientError({ status: 503, code: "TRANSACTION_SERVICE_UNAVAILABLE", message: "Koreksi memerlukan backend MOD-14; simulasi tidak mengubah transaksi." });
+    },
     async correctTransaction() {
-      await simulateMockRequest();
-      return wrapMockSingle({ success: true });
+      throw new ApiClientError({ status: 503, code: "TRANSACTION_SERVICE_UNAVAILABLE", message: "Koreksi memerlukan backend MOD-14; simulasi tidak mengubah transaksi." });
     },
   },
 

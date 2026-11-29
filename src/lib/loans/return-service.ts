@@ -1,17 +1,30 @@
 import "server-only";
+import { createHash } from "node:crypto";
 
 import { AuthError } from "@/lib/auth/errors";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
-import { withIdempotency, type IdempotencyStore } from "@/lib/idempotency/idempotency-service";
+import { computeRequestHash } from "@/lib/idempotency/idempotency-service";
+import {
+  createSupabaseReturnExecutionStore,
+  withReturnExecution,
+  ReturnRollbackError,
+  type ReturnExecutionStore,
+} from "@/lib/loans/return-idempotency";
 import { calculateLateReturnFine } from "@/lib/loans/fine-service";
-import { hashQrPayload } from "@/lib/qr/qr-service";
-import { createSupabaseEvidenceStorage } from "@/lib/storage/evidence-storage";
+import {
+  generateDeterministicQrPayload,
+  createSupabaseQrRepository,
+  hashQrPayload,
+} from "@/lib/qr/qr-service";
+import {
+  createSupabaseEvidenceStorage,
+  validateEvidenceImageFile,
+  EvidenceUploadRejectedError,
+} from "@/lib/storage/evidence-storage";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { Database } from "@/lib/supabase/database.types";
 import type {
   AccessoriesCondition,
-  FineStatus,
-  FineType,
   HandoverActorType,
   Loan,
   LoanFine,
@@ -95,6 +108,7 @@ export interface ReturnSummaryView {
     return_used: boolean;
     is_expired: boolean;
     is_revoked: boolean;
+    expiry_applies_to?: "PICKUP";
   };
   inspection?: {
     id: string;
@@ -173,6 +187,7 @@ export interface ReturnRepository {
   ): Promise<KomtingLoanDetailView | null>;
   findQrTokenForLoan(loanId: string): Promise<{
     tokenHash: string;
+    qrPayload?: string;
     expiresAt: string;
     bookingCode: string;
     projectorName: string;
@@ -243,10 +258,10 @@ export function createSupabaseReturnRepository(): ReturnRepository {
         return result;
       }
 
-      if (error && error.code !== "PGRST202") {
+      if (error && error.code === "P0001") {
         const msg = error.message;
         if (msg.includes("PINJAM_ERR:QR_PAYLOAD_REQUIRED")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 400,
             code: "INVALID_REQUEST",
             message: "Payload token QR wajib disertakan.",
@@ -254,42 +269,42 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           });
         }
         if (msg.includes("PINJAM_ERR:QR_PAYLOAD_MISMATCH")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 422,
             code: "QR_INVALID",
             message: "Payload token QR tidak cocok dengan peminjaman ini.",
           });
         }
         if (msg.includes("PINJAM_ERR:QR_EXPIRED")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 422,
             code: "QR_EXPIRED",
             message: "Token QR telah kedaluwarsa atau dicabut.",
           });
         }
         if (msg.includes("PINJAM_ERR:QR_ACTION_MISMATCH")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 409,
             code: "QR_ACTION_MISMATCH",
             message: "Token QR tidak berlaku untuk tindakan pengembalian.",
           });
         }
         if (msg.includes("PINJAM_ERR:QR_NOT_USED_FOR_PICKUP")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 409,
             code: "QR_ACTION_MISMATCH",
             message: "Token QR belum pernah digunakan untuk pickup.",
           });
         }
         if (msg.includes("PINJAM_ERR:QR_ALREADY_USED")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 409,
             code: "QR_ACTION_MISMATCH",
             message: "Token QR sudah selesai digunakan untuk return.",
           });
         }
         if (msg.includes("PINJAM_ERR:INVALID_DISPOSITION_FOR_DAMAGED_UNIT")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 422,
             code: "INVALID_REQUEST",
             message:
@@ -298,7 +313,7 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           });
         }
         if (msg.includes("PINJAM_ERR:MANUAL_FINE_NOT_ALLOWED")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 422,
             code: "INVALID_REQUEST",
             message: "Denda nominal positif hanya diizinkan untuk kerusakan atau kehilangan.",
@@ -306,7 +321,7 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           });
         }
         if (msg.includes("PINJAM_ERR:FINE_NOTES_REQUIRED")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 422,
             code: "INVALID_REQUEST",
             message: "Catatan/alasan denda wajib diisi untuk penetapan denda manual.",
@@ -314,7 +329,7 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           });
         }
         if (msg.includes("PINJAM_ERR:FINE_AMOUNT_NEGATIVE")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 400,
             code: "INVALID_REQUEST",
             message: "Nominal denda tidak boleh bernilai negatif.",
@@ -322,21 +337,21 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           });
         }
         if (msg.includes("PINJAM_ERR:INSPECTION_ALREADY_EXISTS")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 409,
             code: "INSPECTION_ALREADY_EXISTS",
             message: "Peminjaman ini sudah memiliki catatan inspeksi pengembalian.",
           });
         }
         if (msg.includes("PINJAM_ERR:FINE_ALREADY_EXISTS")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 409,
             code: "FINE_ALREADY_EXISTS",
             message: "Peminjaman ini sudah memiliki catatan denda.",
           });
         }
         if (msg.includes("PINJAM_ERR:REPRESENTATIVE_NAME_REQUIRED")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 422,
             code: "INVALID_REQUEST",
             message: "Nama perwakilan wajib diisi jika pengembalian dilakukan oleh perwakilan.",
@@ -344,7 +359,7 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           });
         }
         if (msg.includes("PINJAM_ERR:EVIDENCE_PHOTO_REQUIRED")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 422,
             code: "INVALID_REQUEST",
             message:
@@ -353,49 +368,49 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           });
         }
         if (msg.includes("PINJAM_ERR:LOAN_NOT_FOUND")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 404,
             code: "LOAN_NOT_FOUND",
             message: "Data peminjaman (loan) tidak ditemukan.",
           });
         }
         if (msg.includes("PINJAM_ERR:LOAN_NOT_ACTIVE")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 409,
             code: "LOAN_NOT_ACTIVE",
             message: "Peminjaman tidak sedang berstatus ACTIVE.",
           });
         }
         if (msg.includes("PINJAM_ERR:BOOKING_NOT_FOUND")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 404,
             code: "BOOKING_NOT_FOUND",
             message: "Booking terkait peminjaman tidak ditemukan.",
           });
         }
         if (msg.includes("PINJAM_ERR:PROJECTOR_NOT_FOUND")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 404,
             code: "PROJECTOR_NOT_FOUND",
             message: "Proyektor tidak ditemukan.",
           });
         }
         if (msg.includes("PINJAM_ERR:QR_NOT_FOUND")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 404,
             code: "QR_NOT_FOUND",
             message: "Token QR pengembalian tidak ditemukan.",
           });
         }
         if (msg.includes("PINJAM_ERR:FORBIDDEN")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 403,
             code: "FORBIDDEN",
             message: "Pengguna tidak memiliki izin operasional staff aktif.",
           });
         }
         if (msg.includes("PINJAM_ERR:INVALID_REQUEST")) {
-          throw new AuthError({
+          throw new ReturnRollbackError({
             status: 400,
             code: "INVALID_REQUEST",
             message: "Data permintaan pengembalian tidak valid.",
@@ -403,398 +418,11 @@ export function createSupabaseReturnRepository(): ReturnRepository {
         }
       }
 
-      // 2. Direct transactional fallback (used in test mocks or if RPC is missing)
-      const { data: loan, error: loanErr } = await admin
-        .from("loans")
-        .select("*")
-        .eq("id", params.loanId)
-        .maybeSingle();
-
-      if (loanErr || !loan) {
-        throw new AuthError({
-          status: 404,
-          code: "LOAN_NOT_FOUND",
-          message: "Data peminjaman (loan) tidak ditemukan.",
-        });
-      }
-
-      if (loan.status !== "ACTIVE") {
-        throw new AuthError({
-          status: 409,
-          code: "LOAN_NOT_ACTIVE",
-          message: "Peminjaman tidak sedang berstatus ACTIVE.",
-        });
-      }
-
-      const [{ data: booking }, { data: proj }, { data: qr }] = await Promise.all([
-        admin.from("bookings").select("*").eq("id", loan.booking_id).maybeSingle(),
-        admin.from("projectors").select("*").eq("id", loan.projector_id).maybeSingle(),
-        admin.from("qr_tokens").select("*").eq("booking_id", loan.booking_id).maybeSingle(),
-      ]);
-
-      if (!booking) {
-        throw new AuthError({
-          status: 404,
-          code: "BOOKING_NOT_FOUND",
-          message: "Booking terkait peminjaman tidak ditemukan.",
-        });
-      }
-
-      if (!proj) {
-        throw new AuthError({
-          status: 404,
-          code: "PROJECTOR_NOT_FOUND",
-          message: "Proyektor tidak ditemukan.",
-        });
-      }
-
-      if (!qr) {
-        throw new AuthError({
-          status: 404,
-          code: "QR_NOT_FOUND",
-          message: "Token QR pengembalian tidak ditemukan.",
-        });
-      }
-
-      if (!params.qrPayloadHash || !params.qrPayloadHash.trim()) {
-        throw new AuthError({
-          status: 400,
-          code: "INVALID_REQUEST",
-          message: "Payload token QR wajib disertakan.",
-          details: [{ field: "qr_payload", reason: "REQUIRED" }],
-        });
-      }
-
-      if (!qr.token_hash || qr.token_hash !== params.qrPayloadHash.trim()) {
-        throw new AuthError({
-          status: 422,
-          code: "QR_INVALID",
-          message: "Payload token QR tidak cocok dengan peminjaman ini.",
-        });
-      }
-
-      const now = new Date();
-      const nowIso = now.toISOString();
-
-      if (qr.revoked_at || !qr.expires_at || new Date(qr.expires_at).getTime() < now.getTime()) {
-        throw new AuthError({
-          status: 422,
-          code: "QR_EXPIRED",
-          message: "Token QR telah kedaluwarsa atau dicabut.",
-        });
-      }
-
-      if (!qr.scope || (qr.scope !== "RETURN" && qr.scope !== "PICKUP_AND_RETURN")) {
-        throw new AuthError({
-          status: 409,
-          code: "QR_ACTION_MISMATCH",
-          message: "Token QR tidak berlaku untuk tindakan pengembalian.",
-        });
-      }
-
-      if (!qr.pickup_used_at) {
-        throw new AuthError({
-          status: 409,
-          code: "QR_ACTION_MISMATCH",
-          message: "Token QR belum pernah digunakan untuk pickup.",
-        });
-      }
-
-      if (qr.return_used_at) {
-        throw new AuthError({
-          status: 409,
-          code: "QR_ACTION_MISMATCH",
-          message: "Token QR sudah selesai digunakan untuk return.",
-        });
-      }
-
-      // Check condition and evidence
-      const projCond: ProjectorCondition = params.projectorCondition ?? "NORMAL";
-      const accCond: AccessoriesCondition = params.accessoriesCondition ?? "COMPLETE";
-      const isDamagedOrIncomplete = projCond === "DAMAGED" || accCond === "INCOMPLETE";
-
-      if (isDamagedOrIncomplete && !params.evidencePhotoStorageKey) {
-        throw new AuthError({
-          status: 422,
-          code: "INVALID_REQUEST",
-          message:
-            "Foto bukti wajib dilampirkan jika terdapat kerusakan atau ketidaklengkapan aksesori.",
-          details: [{ field: "evidence_photo", reason: "REQUIRED" }],
-        });
-      }
-
-      if (isDamagedOrIncomplete && params.unitDisposition === "AVAILABLE") {
-        throw new AuthError({
-          status: 422,
-          code: "INVALID_REQUEST",
-          message:
-            "Unit proyektor yang rusak atau aksesorinya tidak lengkap tidak dapat dialokasikan sebagai AVAILABLE.",
-          details: [{ field: "unit_disposition", reason: "INVALID_DISPOSITION" }],
-        });
-      }
-
-      const targetDisposition: UnitDisposition =
-        params.unitDisposition ?? (isDamagedOrIncomplete ? "MAINTENANCE" : "AVAILABLE");
-
-      // Calculate overdue fine
-      const lateCalc = calculateLateReturnFine(booking.estimated_return_at, nowIso);
-      let fineType: FineType = "NONE";
-      if (projCond === "DAMAGED") {
-        fineType = "DAMAGE";
-      } else if (accCond === "INCOMPLETE") {
-        fineType = "LOSS";
-      } else if (lateCalc.isOverdue) {
-        fineType = "LATE_RETURN";
-      }
-
-      const fineAmount = params.fineAmount ?? 0;
-      if (fineAmount < 0) {
-        throw new AuthError({
-          status: 400,
-          code: "INVALID_REQUEST",
-          message: "Nominal denda tidak boleh bernilai negatif.",
-          details: [{ field: "fine_amount", reason: "NEGATIVE_AMOUNT" }],
-        });
-      }
-
-      if (fineAmount > 0) {
-        if (fineType !== "DAMAGE" && fineType !== "LOSS") {
-          throw new AuthError({
-            status: 422,
-            code: "INVALID_REQUEST",
-            message: "Denda nominal positif hanya diizinkan untuk kerusakan atau kehilangan.",
-            details: [{ field: "fine_amount", reason: "MANUAL_FINE_NOT_ALLOWED" }],
-          });
-        }
-        if (!params.fineNotes || !params.fineNotes.trim()) {
-          throw new AuthError({
-            status: 422,
-            code: "INVALID_REQUEST",
-            message: "Catatan/alasan denda wajib diisi untuk penetapan denda manual.",
-            details: [{ field: "fine_notes", reason: "REQUIRED" }],
-          });
-        }
-      }
-
-      const assessedFine = fineAmount;
-      const fineStatus: FineStatus = assessedFine > 0 ? "PENDING" : "EXEMPT";
-
-      // 1. Update loan
-      const { data: updatedLoan, error: upLoanErr } = await admin
-        .from("loans")
-        .update({
-          status: "RETURNED",
-          returned_at: nowIso,
-          return_processed_by: params.staffUserId,
-          return_received_by: params.returnedBy,
-          return_representative_name: params.representativeName ?? null,
-        })
-        .eq("id", loan.id)
-        .select()
-        .single();
-
-      if (upLoanErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal memperbarui data peminjaman: ${upLoanErr.message}`,
-        });
-      }
-
-      // 2. Update projector
-      const { data: updatedProj, error: upProjErr } = await admin
-        .from("projectors")
-        .update({ physical_status: targetDisposition })
-        .eq("id", proj.id)
-        .select()
-        .single();
-
-      if (upProjErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal memperbarui status proyektor: ${upProjErr.message}`,
-        });
-      }
-
-      // 3. Mark QR token return_used_at
-      await admin.from("qr_tokens").update({ return_used_at: nowIso }).eq("id", qr.id);
-
-      // 4. Insert inspection
-      const { data: inspection, error: insErr } = await admin
-        .from("return_inspections")
-        .insert({
-          loan_id: loan.id,
-          projector_condition: projCond,
-          accessories_condition: accCond,
-          unit_disposition: targetDisposition,
-          note: params.note ?? null,
-          evidence_photo_storage_key: params.evidencePhotoStorageKey ?? null,
-          inspected_by: params.staffUserId,
-          inspected_at: nowIso,
-        })
-        .select()
-        .single();
-
-      if (insErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal mencatat inspeksi fisik: ${insErr.message}`,
-        });
-      }
-
-      // 5. If MAINTENANCE, insert maintenance record
-      if (targetDisposition === "MAINTENANCE") {
-        await admin.from("maintenance_records").insert({
-          projector_id: proj.id,
-          reason: `Pemeriksaan pengembalian unit ${proj.asset_code}: ${
-            projCond === "DAMAGED" ? "Unit rusak. " : ""
-          }${accCond === "INCOMPLETE" ? "Aksesori tidak lengkap. " : ""}${params.note ?? ""}`.trim(),
-          note: params.note ?? null,
-          status: "IN_PROGRESS",
-          created_by: params.staffUserId,
-          started_at: nowIso,
-        });
-      }
-
-      // 6. Insert loan_fines
-      const { data: fineRec, error: fineErr } = await admin
-        .from("loan_fines")
-        .insert({
-          loan_id: loan.id,
-          fine_type: fineType,
-          amount: assessedFine,
-          overdue_minutes: lateCalc.overdueMinutes,
-          status: fineStatus,
-          calculation_details: lateCalc.calculationDetails,
-          notes: params.fineNotes ?? null,
-        } as never)
-        .select()
-        .single();
-
-      if (fineErr) {
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: `Gagal mencatat rincian denda: ${fineErr.message}`,
-        });
-      }
-
-      const fineRow = fineRec as unknown as LoanFineRow;
-
-      // 7. Audit logs (INSERT only)
-      await Promise.all([
-        admin.from("audit_logs").insert({
-          actor_user_id: params.staffUserId,
-          actor_role: "STAFF",
-          actor_source: "API",
-          action: "LOAN_RETURN_CONFIRMED",
-          entity_type: "LOAN",
-          entity_id: loan.id,
-          after_data: {
-            loan_id: loan.id,
-            returned_at: nowIso,
-            returned_by: params.returnedBy,
-            unit_disposition: targetDisposition,
-          },
-          request_id: params.requestId,
-        }),
-        admin.from("audit_logs").insert({
-          actor_user_id: params.staffUserId,
-          actor_role: "STAFF",
-          actor_source: "API",
-          action: "LOAN_INSPECTED",
-          entity_type: "RETURN_INSPECTION",
-          entity_id: inspection.id,
-          after_data: {
-            loan_id: loan.id,
-            projector_condition: projCond,
-            accessories_condition: accCond,
-            unit_disposition: targetDisposition,
-            has_evidence_photo: Boolean(params.evidencePhotoStorageKey),
-          },
-          request_id: params.requestId,
-        }),
-        admin.from("audit_logs").insert({
-          actor_user_id: params.staffUserId,
-          actor_role: "STAFF",
-          actor_source: "API",
-          action: "LOAN_FINE_RECORDED",
-          entity_type: "LOAN",
-          entity_id: loan.id,
-          after_data: {
-            loan_id: loan.id,
-            fine_id: fineRow.id,
-            fine_type: fineType,
-            amount: assessedFine,
-            overdue_minutes: lateCalc.overdueMinutes,
-            status: fineStatus,
-          },
-          request_id: params.requestId,
-        }),
-      ]);
-
-      // 8. Notification outbox
-      const { data: komtingUser } = await admin
-        .from("users")
-        .select("email")
-        .eq("id", loan.komting_id)
-        .maybeSingle();
-
-      if (komtingUser?.email) {
-        await admin.from("email_outbox").insert({
-          event_type: "LOAN_RETURNED",
-          recipient: komtingUser.email,
-          payload: {
-            subject: `Pengembalian Proyektor Berhasil — ${booking.booking_code}`,
-            loan_id: loan.id,
-            booking_code: booking.booking_code,
-            projector_name: proj.name,
-            returned_at: nowIso,
-            unit_disposition: targetDisposition,
-            is_overdue: lateCalc.isOverdue,
-            overdue_minutes: lateCalc.overdueMinutes,
-          },
-          deduplication_key: `loan_returned:${loan.id}`,
-        });
-      }
-
-      let evidencePhotoUrl: string | null = null;
-      if (params.evidencePhotoStorageKey) {
-        evidencePhotoUrl = await storage.createSignedEvidenceUrl(
-          params.evidencePhotoStorageKey,
-          3600
-        );
-      }
-
-      return {
-        loan: {
-          id: updatedLoan.id,
-          status: updatedLoan.status,
-          returned_at: updatedLoan.returned_at ?? nowIso,
-        },
-        inspection: {
-          id: inspection.id,
-          projector_condition: inspection.projector_condition,
-          accessories_condition: inspection.accessories_condition,
-          unit_disposition: inspection.unit_disposition,
-          evidence_photo_storage_key: inspection.evidence_photo_storage_key,
-          evidence_photo_url: evidencePhotoUrl,
-          inspected_at: inspection.inspected_at,
-        },
-        projector: {
-          id: updatedProj.id,
-          physical_status: updatedProj.physical_status,
-        },
-        fine: {
-          id: fineRow.id,
-          fine_type: fineRow.fine_type,
-          amount: Number(fineRow.amount),
-          overdue_minutes: fineRow.overdue_minutes,
-          status: fineRow.status,
-        },
-      };
+      throw new (error?.code === "PGRST202" ? ReturnRollbackError : AuthError)({
+        status: error?.code === "PGRST202" ? 503 : 500,
+        code: error?.code === "PGRST202" ? "TRANSACTION_SERVICE_UNAVAILABLE" : "DATABASE_ERROR",
+        message: "Return RPC gagal; tidak ada fallback mutasi REST.",
+      });
     },
 
     async getLoanReturnSummary(loanId: string): Promise<ReturnSummaryView | null> {
@@ -889,11 +517,20 @@ export function createSupabaseReturnRepository(): ReturnRepository {
           calculated_at: calcReturnAt,
         },
         qr_status: {
-          valid: Boolean(qr && !isRevoked && !isExpired && qr.pickup_used_at && !qr.return_used_at),
+          valid: Boolean(
+            qr &&
+            !isRevoked &&
+            loan.status === "ACTIVE" &&
+            qr.loan_id === loan.id &&
+            ["RETURN", "PICKUP_AND_RETURN"].includes(qr.scope) &&
+            qr.pickup_used_at &&
+            !qr.return_used_at
+          ),
           pickup_used: Boolean(qr?.pickup_used_at),
           return_used: Boolean(qr?.return_used_at),
           is_expired: isExpired,
           is_revoked: isRevoked,
+          expiry_applies_to: "PICKUP",
         },
         inspection: inspection
           ? {
@@ -1002,7 +639,7 @@ export function createSupabaseReturnRepository(): ReturnRepository {
     async findQrTokenForLoan(loanId: string) {
       const { data: loan } = await admin
         .from("loans")
-        .select("id, booking_id, projector_id")
+        .select("id, booking_id, projector_id, komting_id")
         .eq("id", loanId)
         .maybeSingle();
 
@@ -1010,13 +647,43 @@ export function createSupabaseReturnRepository(): ReturnRepository {
 
       const [{ data: qr }, { data: bkg }, { data: proj }] = await Promise.all([
         admin.from("qr_tokens").select("*").eq("booking_id", loan.booking_id).maybeSingle(),
-        admin.from("bookings").select("booking_code").eq("id", loan.booking_id).maybeSingle(),
+        admin
+          .from("bookings")
+          .select("booking_code, booking_date, start_time, estimated_return_at")
+          .eq("id", loan.booking_id)
+          .maybeSingle(),
         admin.from("projectors").select("name").eq("id", loan.projector_id).maybeSingle(),
       ]);
 
-      if (!qr || !bkg || !proj) return null;
+      if (
+        !qr ||
+        !bkg ||
+        !proj ||
+        qr.revoked_at ||
+        qr.loan_id !== loanId ||
+        !qr.pickup_used_at ||
+        qr.return_used_at ||
+        !["RETURN", "PICKUP_AND_RETURN"].includes(qr.scope)
+      )
+        return null;
+      let qrPayload = generateDeterministicQrPayload({
+        komtingId: loan.komting_id,
+        projectorId: loan.projector_id,
+        bookingDate: bkg.booking_date,
+        startTime: bkg.start_time,
+        estimatedReturnAt: bkg.estimated_return_at,
+      });
+      if (hashQrPayload(qrPayload) !== qr.token_hash) {
+        qrPayload =
+          (await createSupabaseQrRepository().findCachedPayloadByBookingId?.(
+            loan.booking_id,
+            loan.komting_id
+          )) ?? "";
+      }
+      if (!qrPayload || hashQrPayload(qrPayload) !== qr.token_hash) return null;
 
       return {
+        qrPayload,
         tokenHash: qr.token_hash,
         expiresAt: qr.expires_at,
         bookingCode: bkg.booking_code,
@@ -1029,7 +696,7 @@ export function createSupabaseReturnRepository(): ReturnRepository {
 
 export interface ReturnServiceDeps {
   repository?: ReturnRepository;
-  idempotencyStore?: IdempotencyStore;
+  idempotencyStore?: ReturnExecutionStore;
   storage?: ReturnType<typeof createSupabaseEvidenceStorage>;
 }
 
@@ -1051,7 +718,7 @@ export async function confirmStaffReturn(
 
   const loanId = parseUuidParam(loanIdParam, "loan_id");
 
-  if (!rawBody || typeof rawBody !== "object") {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
     throw new AuthError({
       status: 400,
       code: "INVALID_REQUEST",
@@ -1060,6 +727,14 @@ export async function confirmStaffReturn(
   }
 
   const record = rawBody as Record<string, unknown>;
+  if (record.confirmed !== true) {
+    throw new AuthError({
+      status: 400,
+      code: "INVALID_REQUEST",
+      message: "Konfirmasi eksplisit pengembalian wajib bernilai true.",
+      details: [{ field: "confirmed", reason: "MUST_BE_TRUE" }],
+    });
+  }
   const returnedBy = String(record.returned_by ?? "").trim();
   const representativeName = record.representative_name
     ? String(record.representative_name).trim()
@@ -1114,15 +789,22 @@ export async function confirmStaffReturn(
   const isDamagedOrIncomplete =
     projectorCondition === "DAMAGED" || accessoriesCondition === "INCOMPLETE";
 
-  // Handle file upload if evidence_photo is passed as File
-  const storage = deps.storage ?? createSupabaseEvidenceStorage();
-  if (record.evidence_photo && typeof (record.evidence_photo as File).arrayBuffer === "function") {
-    const file = record.evidence_photo as File;
-    const { storageKey } = await storage.uploadEvidencePhoto({ loanId, file });
-    evidencePhotoStorageKey = storageKey;
+  const file = record.evidence_photo;
+  if (file !== undefined && !(file instanceof File)) {
+    throw new AuthError({
+      status: 400,
+      code: "INVALID_REQUEST",
+      message: "Foto bukti harus berupa File.",
+    });
   }
-
-  if (isDamagedOrIncomplete && !evidencePhotoStorageKey) {
+  if (file && evidencePhotoStorageKey) {
+    throw new AuthError({
+      status: 400,
+      code: "INVALID_REQUEST",
+      message: "Gunakan satu sumber foto bukti.",
+    });
+  }
+  if (isDamagedOrIncomplete && !evidencePhotoStorageKey && !file) {
     throw new AuthError({
       status: 422,
       code: "INVALID_REQUEST",
@@ -1151,7 +833,7 @@ export async function confirmStaffReturn(
     });
   }
 
-  if (fineAmount < 0) {
+  if (!Number.isFinite(fineAmount) || fineAmount < 0) {
     throw new AuthError({
       status: 400,
       code: "INVALID_REQUEST",
@@ -1178,44 +860,94 @@ export async function confirmStaffReturn(
     });
   }
 
+  if (!idempotencyKey || !/^[A-Za-z0-9_-]{8,128}$/.test(idempotencyKey)) {
+    throw new AuthError({
+      status: 400,
+      code: "INVALID_REQUEST",
+      message: "Idempotency-Key wajib 8–128 karakter huruf, angka, _ atau -.",
+    });
+  }
+  // Validate and fingerprint bytes BEFORE reserving or performing any mutation.
+  // Filename, multipart boundary, request ID and generated Storage key are not identity.
+  const image = file ? await validateEvidenceImageFile(file) : null;
+  const imageHash = image ? createHash("sha256").update(image.bytes).digest("hex") : null;
   const qrPayloadHash = qrPayload ? hashQrPayload(qrPayload) : null;
+  const requestHash = computeRequestHash({
+    confirmed: true,
+    returnedBy,
+    representativeName,
+    projectorCondition,
+    accessoriesCondition,
+    unitDisposition: unitDisposition ?? null,
+    note,
+    qrPayloadHash,
+    evidencePhotoStorageKey,
+    imageHash,
+    fineAmount,
+    fineNotes,
+  });
   const repository = deps.repository ?? createSupabaseReturnRepository();
 
-  // Strip non-serializable File objects before idempotency hashing
-  const serializablePayload: Record<string, unknown> = {
-    ...record,
-    evidence_photo: evidencePhotoStorageKey ? "[ATTACHED]" : undefined,
-    evidence_photo_storage_key: evidencePhotoStorageKey,
-  };
-
-  return withIdempotency({
+  return withReturnExecution({
     actorUserId: context.user.id,
-    route: `POST /api/v1/staff/loans/${loanId}/return`,
-    idempotencyKey,
-    requestBody: serializablePayload,
-    store: deps.idempotencyStore,
-    execute: async () => {
-      const result = await repository.confirmReturnAtomic({
-        loanId,
-        staffUserId: context.user.id,
-        qrPayload,
-        qrPayloadHash,
-        returnedBy: returnedBy as HandoverActorType,
-        representativeName,
-        projectorCondition,
-        accessoriesCondition,
-        unitDisposition,
-        note,
-        evidencePhotoStorageKey,
-        fineAmount,
-        fineNotes,
-        requestId,
-      });
-
-      return {
-        status: 200,
-        body: { data: result },
-      };
+    loanId,
+    key: idempotencyKey,
+    requestHash,
+    store: deps.idempotencyStore ?? createSupabaseReturnExecutionStore(),
+    execute: async (allowRelease) => {
+      if (file && image) {
+        const storage = deps.storage ?? createSupabaseEvidenceStorage();
+        // Stable, server-owned path; never upsert and never derive it from a filename.
+        const operationHash = computeRequestHash({
+          actor: context.user.id,
+          key: idempotencyKey,
+          requestHash,
+        });
+        const storageKey = `evidence/${loanId}/return-${operationHash}.${image.extension}`;
+        try {
+          const uploaded = await storage.uploadEvidencePhoto({ loanId, file, storageKey });
+          if (uploaded.storageKey !== storageKey) throw new Error("EVIDENCE_KEY_MISMATCH");
+          evidencePhotoStorageKey = storageKey;
+        } catch (error) {
+          // A timeout/5xx may still commit AFTER a cleanup request. Retain the
+          // fence and deterministic path on ambiguity; never race a late upload.
+          if (error instanceof EvidenceUploadRejectedError) {
+            await storage.deleteEvidencePhoto(storageKey);
+            allowRelease();
+          }
+          throw error;
+        }
+      }
+      let result: ReturnConfirmationResult;
+      try {
+        result = await repository.confirmReturnAtomic({
+          loanId,
+          staffUserId: context.user.id,
+          qrPayload,
+          qrPayloadHash,
+          returnedBy: returnedBy as HandoverActorType,
+          representativeName,
+          projectorCondition,
+          accessoriesCondition,
+          unitDisposition,
+          note,
+          evidencePhotoStorageKey,
+          fineAmount,
+          fineNotes,
+          requestId,
+        });
+      } catch (error) {
+        if (error instanceof ReturnRollbackError) {
+          if (file && evidencePhotoStorageKey) {
+            await (deps.storage ?? createSupabaseEvidenceStorage()).deleteEvidencePhoto(
+              evidencePhotoStorageKey
+            );
+          }
+          allowRelease();
+        }
+        throw error;
+      }
+      return { data: result };
     },
   });
 }
@@ -1328,7 +1060,7 @@ export async function initiateKomtingReturn(
   }
 
   const qrInfo = await repository.findQrTokenForLoan(loanId);
-  if (!qrInfo) {
+  if (!qrInfo?.qrPayload || hashQrPayload(qrInfo.qrPayload) !== qrInfo.tokenHash) {
     throw new AuthError({
       status: 404,
       code: "QR_NOT_FOUND",
@@ -1341,7 +1073,7 @@ export async function initiateKomtingReturn(
     booking_id: qrInfo.bookingId,
     booking_code: qrInfo.bookingCode,
     projector_name: qrInfo.projectorName,
-    qr_payload: `pinjam://qr/booking/${qrInfo.bookingCode}`,
+    qr_payload: qrInfo.qrPayload,
     qr_token_hash: qrInfo.tokenHash,
     expires_at: qrInfo.expiresAt,
     instructions:

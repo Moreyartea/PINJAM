@@ -5,6 +5,8 @@ import { POST as adminApproveRoute } from "@/app/api/v1/admin/komting/applicatio
 import { POST as adminApproveReplacementRoute } from "@/app/api/v1/admin/komting/applications/[applicationId]/approve-replacement/route";
 import { POST as adminRejectRoute } from "@/app/api/v1/admin/komting/applications/[applicationId]/reject/route";
 import { GET as adminAppDetailRoute } from "@/app/api/v1/admin/komting/applications/[applicationId]/route";
+import { GET as adminAssignmentsListGetRoute } from "@/app/api/v1/admin/komting/assignments/route";
+import { GET as adminAssignmentDetailGetRoute } from "@/app/api/v1/admin/komting/assignments/[assignmentId]/route";
 import { POST as adminDeactivateRoute } from "@/app/api/v1/admin/komting/assignments/[assignmentId]/deactivate/route";
 import { GET as myAppGetRoute } from "@/app/api/v1/komting/applications/me/route";
 import { POST as komtingAppPostRoute } from "@/app/api/v1/komting/applications/route";
@@ -24,8 +26,10 @@ import {
   approveKomtingReplacement,
   deactivateKomtingAssignment,
   getAdminKomtingApplicationDetail,
+  getAdminKomtingAssignmentDetail,
   getMyKomtingApplication,
   listAdminKomtingApplications,
+  listAdminKomtingAssignments,
   rejectKomtingApplication,
   submitKomtingApplication,
   type KomtingWorkflowRepository,
@@ -35,6 +39,9 @@ import {
   validateIdentityImageFile,
   type IdentityStorageAdapter,
 } from "@/lib/storage/identity-storage";
+import type {
+  AdminKomtingAssignmentListItem,
+} from "@/types/domain";
 import type {
   KomtingApplicationRow,
   KomtingAssignmentRow,
@@ -460,6 +467,105 @@ function makeMemoryWorkflowState() {
       assign.end_reason = reason;
       return { success: true };
     },
+    async listAssignments({ status, className, search, page, pageSize }) {
+      let filtered = [...assignments];
+      if (status) {
+        filtered = filtered.filter((a) => a.status === status);
+      }
+      if (className) {
+        filtered = filtered.filter((a) =>
+          a.class_name.toLowerCase().includes(className.toLowerCase())
+        );
+      }
+      if (search) {
+        const q = search.toLowerCase();
+        filtered = filtered.filter((a) => {
+          const u = users.find((usr) => usr.id === a.user_id);
+          return (
+            a.class_name.toLowerCase().includes(q) ||
+            (u && (u.full_name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)))
+          );
+        });
+      }
+
+      const totalItems = filtered.length;
+      const start = (page - 1) * pageSize;
+      const paged = filtered.slice(start, start + pageSize);
+
+      const items: AdminKomtingAssignmentListItem[] = paged.map((a) => {
+        const u = users.find((usr) => usr.id === a.user_id);
+        const app = applications.find(
+          (appItem) => appItem.user_id === a.user_id && appItem.status === "APPROVED"
+        );
+        return {
+          id: a.id,
+          user_id: a.user_id,
+          user_name: u?.full_name ?? "",
+          user_email: u?.email ?? "",
+          student_id: app?.student_id ?? null,
+          class_name: a.class_name,
+          status: a.status,
+          started_at: a.started_at,
+          ended_at: a.ended_at,
+          end_reason: a.end_reason,
+          active_loans_count: 0,
+          active_bookings_count: 0,
+          created_at: a.created_at,
+        };
+      });
+
+      return { items, totalItems };
+    },
+    async getAssignmentDetailById(assignmentId) {
+      const assign = assignments.find((a) => a.id === assignmentId);
+      if (!assign) return null;
+
+      const user = users.find((u) => u.id === assign.user_id);
+      const app = applications.find(
+        (a) => a.user_id === assign.user_id && a.status === "APPROVED"
+      );
+      const creator = assign.created_by ? users.find((u) => u.id === assign.created_by) : null;
+      const ender = assign.ended_by ? users.find((u) => u.id === assign.ended_by) : null;
+
+      const classHistory = assignments
+        .filter((a) => a.class_name.toLowerCase() === assign.class_name.toLowerCase())
+        .map((a) => {
+          const hu = users.find((u) => u.id === a.user_id);
+          return {
+            id: a.id,
+            user_id: a.user_id,
+            user_name: hu?.full_name ?? "",
+            status: a.status,
+            started_at: a.started_at,
+            ended_at: a.ended_at,
+            end_reason: a.end_reason,
+          };
+        });
+
+      return {
+        id: assign.id,
+        class_name: assign.class_name,
+        status: assign.status,
+        started_at: assign.started_at,
+        ended_at: assign.ended_at,
+        end_reason: assign.end_reason,
+        user: {
+          id: user?.id ?? assign.user_id,
+          full_name: user?.full_name ?? "",
+          email: user?.email ?? "",
+          student_id: app?.student_id ?? null,
+          role: user?.role ?? "KOMTING",
+          account_status: user?.account_status ?? "ACTIVE",
+        },
+        created_by: creator ? { id: creator.id, full_name: creator.full_name } : null,
+        ended_by: ender ? { id: ender.id, full_name: ender.full_name } : null,
+        active_loans: [],
+        active_bookings: [],
+        class_history: classHistory,
+        created_at: assign.created_at,
+        updated_at: assign.updated_at,
+      };
+    },
   };
 
   return { users, applications, assignments, uploadedKeys, storage, repository };
@@ -510,6 +616,13 @@ describe("BE-2 Route Handlers: Unauthenticated & Authorization Boundaries", () =
           "http://localhost:3000/api/v1/admin/komting/assignments/11111111-1111-4111-8111-111111111111/deactivate",
           "POST"
         ),
+        { params: Promise.resolve({ assignmentId: "11111111-1111-4111-8111-111111111111" }) }
+      ),
+      adminAssignmentsListGetRoute(
+        req("http://localhost:3000/api/v1/admin/komting/assignments")
+      ),
+      adminAssignmentDetailGetRoute(
+        req("http://localhost:3000/api/v1/admin/komting/assignments/11111111-1111-4111-8111-111111111111"),
         { params: Promise.resolve({ assignmentId: "11111111-1111-4111-8111-111111111111" }) }
       ),
     ]);
@@ -829,5 +942,136 @@ describe("BE-2 KOMTING Application, Approval, Rejection, Replacement & Deactivat
     );
 
     assert.equal(state.uploadedKeys.size, 0, "Uploaded file must be rolled back on DB failure");
+  });
+
+  it("lists assignments with pagination, filtering, search, and sorting", async () => {
+    const state = makeMemoryWorkflowState();
+    const deps = { repository: state.repository, storage: state.storage };
+
+    // Setup an active assignment and an inactive assignment
+    state.assignments.push(
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        user_id: state.users[2]!.id,
+        class_name: "IF-01",
+        status: "ACTIVE",
+        started_at: "2026-11-20T09:00:00Z",
+        ended_at: null,
+        created_by: state.users[0]!.id,
+        ended_by: null,
+        end_reason: null,
+        created_at: "2026-11-20T09:00:00Z",
+        updated_at: "2026-11-20T09:00:00Z",
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        user_id: state.users[3]!.id,
+        class_name: "IF-02",
+        status: "INACTIVE",
+        started_at: "2026-10-01T08:00:00Z",
+        ended_at: "2026-11-15T10:00:00Z",
+        created_by: state.users[0]!.id,
+        ended_by: state.users[0]!.id,
+        end_reason: "Lulus",
+        created_at: "2026-10-01T08:00:00Z",
+        updated_at: "2026-11-15T10:00:00Z",
+      }
+    );
+
+    // List all
+    const allRes = await listAdminKomtingAssignments(
+      "http://localhost:3000/api/v1/admin/komting/assignments?page=1&page_size=10",
+      deps
+    );
+    assert.equal(allRes.items.length, 2);
+    assert.equal(allRes.pagination.total_items, 2);
+
+    // Filter by status = ACTIVE
+    const activeRes = await listAdminKomtingAssignments(
+      "http://localhost:3000/api/v1/admin/komting/assignments?status=ACTIVE",
+      deps
+    );
+    assert.equal(activeRes.items.length, 1);
+    assert.equal(activeRes.items[0]?.class_name, "IF-01");
+    assert.equal(activeRes.items[0]?.status, "ACTIVE");
+
+    // Filter by class_name
+    const classRes = await listAdminKomtingAssignments(
+      "http://localhost:3000/api/v1/admin/komting/assignments?class_name=IF-02",
+      deps
+    );
+    assert.equal(classRes.items.length, 1);
+    assert.equal(classRes.items[0]?.class_name, "IF-02");
+
+    // Search query
+    const searchRes = await listAdminKomtingAssignments(
+      "http://localhost:3000/api/v1/admin/komting/assignments?search=IF-01",
+      deps
+    );
+    assert.equal(searchRes.items.length, 1);
+    assert.equal(searchRes.items[0]?.class_name, "IF-01");
+
+    // Invalid status throws 400
+    await assert.rejects(
+      () =>
+        listAdminKomtingAssignments(
+          "http://localhost:3000/api/v1/admin/komting/assignments?status=INVALID_STATUS",
+          deps
+        ),
+      (err: unknown) =>
+        err instanceof AuthError &&
+        err.status === 400 &&
+        err.code === "INVALID_REQUEST"
+    );
+  });
+
+  it("retrieves assignment detail and validates UUID / not-found", async () => {
+    const state = makeMemoryWorkflowState();
+    const deps = { repository: state.repository, storage: state.storage };
+
+    const assignId = "11111111-1111-4111-8111-111111111111";
+    state.assignments.push({
+      id: assignId,
+      user_id: state.users[2]!.id,
+      class_name: "IF-01",
+      status: "ACTIVE",
+      started_at: "2026-11-20T09:00:00Z",
+      ended_at: null,
+      created_by: state.users[0]!.id,
+      ended_by: null,
+      end_reason: null,
+      created_at: "2026-11-20T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+    });
+
+    // Valid detail
+    const detail = await getAdminKomtingAssignmentDetail(assignId, deps);
+    assert.equal(detail.id, assignId);
+    assert.equal(detail.class_name, "IF-01");
+    assert.equal(detail.status, "ACTIVE");
+    assert.equal(detail.user.id, state.users[2]!.id);
+    assert.equal(detail.created_by?.id, state.users[0]!.id);
+
+    // Invalid UUID throws 400
+    await assert.rejects(
+      () => getAdminKomtingAssignmentDetail("not-a-uuid", deps),
+      (err: unknown) =>
+        err instanceof AuthError &&
+        err.status === 400 &&
+        err.code === "INVALID_REQUEST"
+    );
+
+    // Non-existent UUID throws 404
+    await assert.rejects(
+      () =>
+        getAdminKomtingAssignmentDetail(
+          "99999999-9999-4999-8999-999999999999",
+          deps
+        ),
+      (err: unknown) =>
+        err instanceof AuthError &&
+        err.status === 404 &&
+        err.code === "ASSIGNMENT_NOT_FOUND"
+    );
   });
 });

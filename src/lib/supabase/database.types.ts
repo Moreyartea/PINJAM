@@ -20,10 +20,31 @@ type EmptyRelationships = [];
 export interface Database {
   public: {
     Tables: {
+      classes: {Row:{id:string;name:string;status:"ACTIVE"|"INACTIVE";created_by:string|null;updated_by:string|null;created_at:string;updated_at:string};Insert:never;Update:never;Relationships:[]};
+      academic_periods: {Row:{id:string;code:string;label:string;starts_on:string;ends_on:string;status:"ACTIVE"|"INACTIVE";created_by:string;updated_by:string;created_at:string;updated_at:string};Insert:never;Update:never;Relationships:[]};
+      late_pickup_authorizations: {
+        Row: {id:string;booking_id:string;qr_token_id:string;loan_id:string;authorized_by:string;reason:string;authorized_at:string;consumed_at:string;issuing_transaction_xid:number;request_id:string};
+        Insert: never; Update: never; Relationships: [];
+      };
+      staff_provisioning_operations: {
+        Row: {
+          id: string; user_id: string; full_name: string; email: string;
+          status: import("@/types/domain").StaffProvisioningStatus;
+          last_error: "AUTH_UNAVAILABLE" | "EMAIL_ALREADY_EXISTS" | "DATABASE_UNAVAILABLE" | null;
+          created_at: string; updated_at: string; auth_user_id: string; actor_user_id: string;
+          idempotency_key: string; request_hash: string; lease_id: string | null; lease_until: string | null;
+          grant_hash: string | null; grant_expires_at: string | null;
+        };
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
+        Relationships: EmptyRelationships;
+      };
       users: {
         Row: {
           id: string;
           auth_provider_user_id: string | null;
+          staff_access_generation?: number;
+          staff_relogin_after?: string | null;
           email: string;
           full_name: string;
           role: UserRole;
@@ -640,6 +661,28 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      rpc_admin_catalog: {Args:{p_kind:string;p_id:string|null;p_actor:string;p_data:Json;p_key:string;p_request:string};Returns:Json};
+      rpc_komting_submit_application: {Args:{p_user:string;p_student:string;p_class:string;p_photo:string;p_request:string};Returns:Json};
+      rpc_admin_manage_staff: { Args: {p_user:string;p_actor:string;p_action:string;p_data:Json;p_key:string;p_request:string}; Returns:Json };
+      rpc_staff_session: { Args: {p_user:string;p_auth:string;p_generation:number;p_password_at:number}; Returns:boolean };
+
+      rpc_enqueue_pickup_reminders: { Args: { p_batch_size: number; p_request_id: string }; Returns: Json };
+      rpc_enqueue_overdue_reminders: { Args: { p_batch_size: number; p_request_id: string }; Returns: Json };
+      rpc_check_midnight_bookings: { Args: { p_batch_size: number; p_request_id: string }; Returns: Json };
+      rpc_expire_bookings: { Args: { p_batch_size: number; p_request_id: string }; Returns: Json };
+      rpc_admin_late_pickup_preview: { Args: { p_booking_id:string;p_actor:string;p_qr_hash:string }; Returns: Json };
+      rpc_komting_late_qr_presentation: { Args: { p_booking_id:string;p_actor:string }; Returns: boolean };
+      rpc_admin_late_pickup: { Args: { p_booking_id:string;p_actor:string;p_qr_hash:string;p_reason:string;p_confirmed:boolean;p_received_by:string;p_representative_name:string|null;p_note:string|null;p_key:string;p_request_id:string }; Returns: Json };
+      rpc_admin_transaction_correction_context: {
+        Args: { p_loan_id: string; p_actor: string }; Returns: Json;
+      };
+      rpc_admin_correct_transaction: {
+        Args: { p_loan_id: string; p_actor: string; p_payload: Json; p_key: string; p_request_id: string }; Returns: Json;
+      };
+      rpc_staff_provisioning: {
+        Args: { p_action: string; p_actor?: string; p_operation?: string; p_key?: string; p_data?: Json; p_lease?: string; p_request_id?: string };
+        Returns: Json;
+      };
       current_app_user_id: {
         Args: Record<string, never>;
         Returns: string | null;

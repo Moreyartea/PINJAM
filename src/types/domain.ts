@@ -62,6 +62,72 @@ export interface KomtingAssignmentSummary {
   ended_at?: string | null;
 }
 
+export interface AdminKomtingAssignmentListItem {
+  id: string;
+  user_id: string;
+  user_name: string;
+  user_email: string;
+  student_id: string | null;
+  class_name: string;
+  status: AssignmentStatus;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+  active_loans_count: number;
+  active_bookings_count: number;
+  created_at: string;
+}
+
+export interface AdminAssignmentActiveLoanSummary {
+  id: string;
+  asset_code: string;
+  projector_name: string;
+  borrowed_at: string;
+  due_at: string;
+  status: string;
+}
+
+export interface AdminAssignmentActiveBookingSummary {
+  id: string;
+  booking_date: string;
+  start_time: string;
+  status: string;
+}
+
+export interface AdminAssignmentClassHistoryItem {
+  id: string;
+  user_id: string;
+  user_name: string;
+  status: AssignmentStatus;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+}
+
+export interface AdminKomtingAssignmentDetail {
+  id: string;
+  class_name: string;
+  status: AssignmentStatus;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+  user: {
+    id: string;
+    full_name: string;
+    email: string;
+    student_id: string | null;
+    role: string;
+    account_status: string;
+  };
+  created_by: { id: string; full_name: string } | null;
+  ended_by: { id: string; full_name: string } | null;
+  active_loans: AdminAssignmentActiveLoanSummary[];
+  active_bookings: AdminAssignmentActiveBookingSummary[];
+  class_history: AdminAssignmentClassHistoryItem[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -220,4 +286,37 @@ export interface StaffDashboardSummary {
   active_loans?: Loan[];
   maintenance_units?: Projector[];
   recent_activities?: StaffActivityItem[];
+}
+
+/** Safe projection for ADMIN staff listing; never includes Auth identifiers. */
+export interface AdminStaffListItem {
+  id: string;
+  full_name: string;
+  email: string;
+  role: "STAFF";
+  account_status: AccountStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminStaffListQuery {
+  search?: string;
+  status?: AccountStatus;
+  page?: number;
+  page_size?: number;
+  sort_by?: "created_at" | "full_name" | "email" | "account_status";
+  sort_order?: "asc" | "desc";
+}
+
+export type StaffProvisioningStatus = "RESERVED" | "AUTH_READY" | "INVITED" | "ACCEPTED" | "ACTIVE";
+export interface StaffInvitationPayload { full_name: string; email: string; }
+export interface StaffProvisioningSummary {
+  id: string;
+  user_id: string;
+  full_name: string;
+  email: string;
+  status: StaffProvisioningStatus;
+  last_error: "AUTH_UNAVAILABLE" | "EMAIL_ALREADY_EXISTS" | "DATABASE_UNAVAILABLE" | null;
+  created_at: string;
+  updated_at: string;
 }

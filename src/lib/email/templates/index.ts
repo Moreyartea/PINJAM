@@ -101,6 +101,14 @@ Silakan tunjukkan QR token pada aplikasi kepada staf saat pengambilan unit.`;
       return { subject, html, text };
     }
 
+    case "BOOKING_EXPIRED": {
+      const code = String(payload.booking_code || "");
+      if (!code) throw new TemplateError("Missing required field: booking_code");
+      const subject = `Booking Kedaluwarsa — ${code}`;
+      const text = `${subject}\nBatas toleransi pengambilan telah berakhir tanpa pickup.\nBooking: ${code}\nWaktu expiry: ${payload.expired_at || "-"}\nHubungi ADMIN untuk memeriksa kemungkinan otorisasi pickup terlambat; persetujuan tidak otomatis diberikan.`;
+      return { subject, text, html: baseLayout(subject, `<h2>Booking Kedaluwarsa</h2><p>Booking <strong>${escapeHtml(code)}</strong> melewati batas pengambilan.</p><p>Waktu expiry: ${escapeHtml(payload.expired_at || "-")}</p><p>Hubungi ADMIN untuk memeriksa kemungkinan otorisasi pickup terlambat; persetujuan tidak otomatis diberikan.</p>`) };
+    }
+
     case "BOOKING_CANCELLED": {
       const bookingCode = String(payload.booking_code || "");
       if (!bookingCode) throw new TemplateError("Missing required field: booking_code");
@@ -127,6 +135,22 @@ Booking proyektor dengan kode ${bookingCode} telah dibatalkan.
 - Alasan: ${payload.cancel_reason || "Dibatalkan."}`;
 
       return { subject, html, text };
+    }
+
+    case "BOOKING_PICKUP_REMINDER": {
+      const code=String(payload.booking_code||"");
+      if(!code || !payload.start_at || !payload.pickup_window_start_at || !payload.pickup_window_end_at) throw new TemplateError("Missing required reminder fields");
+      const subject=`Pengingat Pickup Proyektor — ${code}`;
+      const text=`${subject}\nWaktu mulai booking: ${payload.start_at}.\nJendela pengambilan: ${payload.pickup_window_start_at} s/d ${payload.pickup_window_end_at}.\nSilakan gunakan QR asli pada aplikasi saat jendela pengambilan dibuka. Pengambilan tetap dikonfirmasi oleh STAFF/ADMIN.`;
+      return {subject,text,html:baseLayout(subject,`<h2>Pengingat Pickup</h2><p>Booking <strong>${escapeHtml(code)}</strong>, waktu mulai ${escapeHtml(payload.start_at)}.</p><p>Jendela pengambilan: ${escapeHtml(payload.pickup_window_start_at)} s/d ${escapeHtml(payload.pickup_window_end_at)}.</p><p>Silakan gunakan QR asli pada aplikasi saat jendela pengambilan dibuka. Pengambilan tetap dikonfirmasi oleh STAFF/ADMIN.</p>`)};
+    }
+
+    case "LOAN_OVERDUE_REMINDER": {
+      const code=String(payload.booking_code||"");
+      if(!code || !payload.estimated_return_at) throw new TemplateError("Missing required reminder fields");
+      const subject=`Pengingat Pengembalian Proyektor — ${code}`;
+      const text=`${subject}\nEstimasi pengembalian ${payload.estimated_return_at} sudah terlewati. Mohon kembalikan unit melalui STAFF/ADMIN untuk pemeriksaan. Peminjaman tetap aktif sampai pengembalian dikonfirmasi.`;
+      return {subject,text,html:baseLayout(subject,`<h2>Pengingat Pengembalian</h2><p>Booking <strong>${escapeHtml(code)}</strong> melewati estimasi pengembalian ${escapeHtml(payload.estimated_return_at)}.</p><p>Mohon kembalikan unit melalui STAFF/ADMIN untuk pemeriksaan. Peminjaman tetap aktif sampai pengembalian dikonfirmasi.</p>`)};
     }
 
     case "LOAN_STARTED": {
@@ -204,6 +228,14 @@ Proyektor untuk peminjaman ${bookingCode} telah diterima dan diinspeksi oleh sta
 Terima kasih telah menggunakan layanan PINJAM.`;
 
       return { subject, html, text };
+    }
+
+    case "KOMTING_APPLICATION_SUBMITTED": {
+      const applicationId = String(payload.application_id || "");
+      if (!applicationId) throw new TemplateError("Missing required field: application_id");
+      const subject = "Pengajuan Komting Diterima — PINJAM";
+      const text = `${subject}\nPengajuan ${applicationId} untuk kelas ${payload.class_name || "-"} sudah diterima dan menunggu pemeriksaan ADMIN. Status ini belum merupakan persetujuan atau assignment aktif.`;
+      return {subject, text, html:baseLayout(subject, `<h2>Pengajuan Diterima</h2><p>Pengajuan ${escapeHtml(applicationId)} untuk kelas ${escapeHtml(payload.class_name || "-")} sudah diterima dan menunggu pemeriksaan ADMIN.</p><p>Status ini belum merupakan persetujuan atau assignment aktif.</p>`)};
     }
 
     case "KOMTING_APPLICATION_APPROVED": {

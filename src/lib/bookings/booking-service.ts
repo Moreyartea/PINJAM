@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { AuthError } from "@/lib/auth/errors";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
 import { withIdempotency, type IdempotencyStore } from "@/lib/idempotency/idempotency-service";
@@ -231,125 +230,11 @@ export function createSupabaseBookingRepository(): BookingRepository {
         throw new AuthError({ status: 500, code: "DATABASE_ERROR", message: error.message });
       }
 
-      // 2. Direct transactional fallback when Migration 014 RPC not yet available
-      const [{ data: activeBkg }, { data: activeLoan }, { data: proj }] = await Promise.all([
-        admin
-          .from("bookings")
-          .select("id")
-          .eq("komting_id", params.komtingUserId)
-          .eq("status", "CONFIRMED")
-          .maybeSingle(),
-        admin
-          .from("loans")
-          .select("id")
-          .eq("komting_id", params.komtingUserId)
-          .eq("status", "ACTIVE")
-          .maybeSingle(),
-        admin
-          .from("projectors")
-          .select("id, name, physical_status, is_active")
-          .eq("id", params.projectorId)
-          .maybeSingle(),
-      ]);
-
-      if (activeBkg) {
-        throw new AuthError({
-          status: 409,
-          code: "ACTIVE_BOOKING_EXISTS",
-          message: "Komting sudah memiliki booking aktif.",
-        });
-      }
-
-      if (activeLoan) {
-        throw new AuthError({
-          status: 409,
-          code: "ACTIVE_LOAN_EXISTS",
-          message: "Komting masih memiliki pinjaman aktif yang belum selesai.",
-        });
-      }
-
-      if (!proj || !proj.is_active) {
-        throw new AuthError({
-          status: 409,
-          code: "PROJECTOR_NOT_BOOKABLE",
-          message: "Unit proyektor tidak ditemukan atau dinonaktifkan.",
-        });
-      }
-
-      const bookingCode = `BKG-${params.bookingDate.replace(/-/g, "")}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
-      const startAtUtc = jakartaDateTimeToUtc(params.bookingDate, params.startTime).toISOString();
-
-      const { data: created, error: insertErr } = await admin
-        .from("bookings")
-        .insert({
-          booking_code: bookingCode,
-          komting_id: params.komtingUserId,
-          projector_id: params.projectorId,
-          booking_date: params.bookingDate,
-          start_time: params.startTime,
-          start_at: startAtUtc,
-          estimated_return_at: params.estimatedReturnAt,
-          status: "CONFIRMED",
-          operating_hours_snapshot: params.operatingHoursSnapshot as unknown as Json,
-          pickup_window_start_at: params.pickupWindowStartAt,
-          pickup_window_end_at: params.pickupWindowEndAt,
-        })
-        .select("*")
-        .single();
-
-      if (insertErr || !created) {
-        if (
-          insertErr?.code === "23P01" ||
-          insertErr?.message?.includes("excl_bookings_no_overlap_per_projector")
-        ) {
-          throw new AuthError({
-            status: 409,
-            code: "BOOKING_CONFLICT",
-            message: "Jadwal yang dipilih bentrok dengan booking terkonfirmasi lainnya.",
-          });
-        }
-        if (
-          insertErr?.code === "23505" &&
-          insertErr?.message?.includes("uq_bookings_active_per_komting")
-        ) {
-          throw new AuthError({
-            status: 409,
-            code: "ACTIVE_BOOKING_EXISTS",
-            message: "Komting sudah memiliki booking aktif.",
-          });
-        }
-        throw new AuthError({
-          status: 500,
-          code: "DATABASE_ERROR",
-          message: insertErr?.message ?? "Gagal membuat booking",
-        });
-      }
-
-      if (params.qrTokenHash) {
-        await admin.from("qr_tokens").insert({
-          booking_id: created.id,
-          token_hash: params.qrTokenHash,
-          scope: "PICKUP_AND_RETURN",
-          expires_at: params.qrExpiresAt,
-        });
-      }
-
-      await admin.from("audit_logs").insert({
-        actor_user_id: params.komtingUserId,
-        actor_role: "KOMTING",
-        actor_source: "API",
-        action: "BOOKING_CREATED",
-        entity_type: "BOOKING",
-        entity_id: created.id,
-        after_data: {
-          booking_code: created.booking_code,
-          projector_id: created.projector_id,
-          status: created.status,
-        },
-        request_id: params.requestId,
+      throw new AuthError({
+        status: error?.code === "PGRST202" ? 503 : 500,
+        code: error?.code === "PGRST202" ? "TRANSACTION_SERVICE_UNAVAILABLE" : "DATABASE_ERROR",
+        message: "Booking RPC tidak tersedia/gagal; tidak ada fallback REST DML.",
       });
-
-      return created;
     },
 
     async cancelBookingAtomic(params) {
@@ -1031,7 +916,7 @@ export async function getBookingQrToken(
     });
   }
 
-  if (booking.status !== "CONFIRMED") {
+  if (!["CONFIRMED", "EXPIRED"].includes(booking.status)) {
     throw new AuthError({
       status: 409,
       code: "BOOKING_NOT_CONFIRMED",
@@ -1060,7 +945,10 @@ export async function getBookingQrToken(
 
   const now = Date.now();
   const expiresAtMs = new Date(qr.expires_at).getTime();
-  if (now > expiresAtMs) {
+  if (
+    (booking.status === "EXPIRED" || now > expiresAtMs) &&
+    !(await qrRepo.canPresentLateQr?.(bookingId, context.user.id))
+  ) {
     throw new AuthError({
       status: 422,
       code: "QR_EXPIRED",

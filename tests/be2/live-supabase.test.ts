@@ -729,6 +729,8 @@ describe("Live BE-2 Integration Testing (PINJAM_TESTING)", { skip: !LIVE_ENABLED
             deactivateAssignmentAtomic: async () => {
               throw new Error("unused");
             },
+            listAssignments: async () => ({ items: [], totalItems: 0 }),
+            getAssignmentDetailById: async () => null,
           },
         }
       )

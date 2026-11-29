@@ -12,6 +12,8 @@ if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-service-role-key";
 }
 
+import { memoryReturnStore } from "./helpers/return-store";
+import { hashQrPayload } from "@/lib/qr/qr-service";
 import { AuthError } from "@/lib/auth/errors";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
 import { calculateDamageFine, calculateLateReturnFine } from "@/lib/loans/fine-service";
@@ -252,7 +254,13 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
 
     await assert.rejects(
       async () =>
-        confirmStaffReturn(staffCtx, loanId, { returned_by: "UNKNOWN_ACTOR" }, null, "req_3"),
+        confirmStaffReturn(
+          staffCtx,
+          loanId,
+          { confirmed: true, returned_by: "UNKNOWN_ACTOR" },
+          null,
+          "req_3"
+        ),
       (err: unknown) => {
         assert.ok(err instanceof AuthError);
         assert.equal(err.status, 400);
@@ -270,7 +278,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
         confirmStaffReturn(
           staffCtx,
           loanId,
-          { returned_by: "REPRESENTATIVE", representative_name: "" },
+          { confirmed: true, returned_by: "REPRESENTATIVE", representative_name: "" },
           null,
           "req_4"
         ),
@@ -293,6 +301,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
           staffCtx,
           loanId,
           {
+            confirmed: true,
             returned_by: "KOMTING",
             projector_condition: "DAMAGED",
             accessories_condition: "COMPLETE",
@@ -319,6 +328,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
           staffCtx,
           loanId,
           {
+            confirmed: true,
             returned_by: "KOMTING",
             projector_condition: "NORMAL",
             accessories_condition: "INCOMPLETE",
@@ -345,6 +355,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
           staffCtx,
           loanId,
           {
+            confirmed: true,
             returned_by: "KOMTING",
             projector_condition: "DAMAGED",
             accessories_condition: "COMPLETE",
@@ -373,6 +384,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
           staffCtx,
           loanId,
           {
+            confirmed: true,
             returned_by: "KOMTING",
             projector_condition: "NORMAL",
             accessories_condition: "COMPLETE",
@@ -400,6 +412,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
           staffCtx,
           loanId,
           {
+            confirmed: true,
             returned_by: "KOMTING",
             projector_condition: "NORMAL",
             accessories_condition: "COMPLETE",
@@ -427,6 +440,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
           staffCtx,
           loanId,
           {
+            confirmed: true,
             returned_by: "KOMTING",
             projector_condition: "NORMAL",
             accessories_condition: "COMPLETE",
@@ -455,6 +469,7 @@ describe("BE-5: Return Workflow & Authorization Validation", () => {
           staffCtx,
           loanId,
           {
+            confirmed: true,
             returned_by: "KOMTING",
             projector_condition: "DAMAGED",
             accessories_condition: "COMPLETE",
@@ -527,13 +542,14 @@ describe("BE-5: Mocked Return Execution & Idempotency", () => {
       staffCtx,
       loanId,
       {
+        confirmed: true,
         returned_by: "KOMTING",
         projector_condition: "NORMAL",
         accessories_condition: "COMPLETE",
       },
-      null,
+      "return_key_7",
       "req_7",
-      { repository: mockRepo }
+      { repository: mockRepo, idempotencyStore: memoryReturnStore() }
     );
 
     assert.equal(res.status, 200);
@@ -596,6 +612,7 @@ describe("BE-5: Mocked Return Execution & Idempotency", () => {
       staffCtx,
       loanId,
       {
+        confirmed: true,
         returned_by: "KOMTING",
         projector_condition: "DAMAGED",
         accessories_condition: "COMPLETE",
@@ -604,9 +621,9 @@ describe("BE-5: Mocked Return Execution & Idempotency", () => {
         fine_amount: 50000,
         fine_notes: "Ganti biaya servis lensa",
       },
-      null,
+      "return_key_8",
       "req_8",
-      { repository: mockRepo }
+      { repository: mockRepo, idempotencyStore: memoryReturnStore() }
     );
 
     assert.equal(res.status, 200);
@@ -623,33 +640,7 @@ describe("BE-5: Mocked Return Execution & Idempotency", () => {
     const idempotencyKey = crypto.randomUUID();
 
     let execCount = 0;
-    const memoryStore = new Map<string, unknown>();
-
-    const mockIdempotencyStore = {
-      async getRecord(params: {
-        actorUserId: string | null;
-        route: string;
-        idempotencyKey: string;
-      }) {
-        return (
-          (memoryStore.get(`${params.actorUserId}:${params.route}:${params.idempotencyKey}`) as {
-            requestHash: string;
-            responseStatus: number;
-            responseBody: unknown;
-          }) ?? null
-        );
-      },
-      async saveRecord(params: {
-        actorUserId: string | null;
-        route: string;
-        idempotencyKey: string;
-        requestHash: string;
-        responseStatus: number;
-        responseBody: unknown;
-      }) {
-        memoryStore.set(`${params.actorUserId}:${params.route}:${params.idempotencyKey}`, params);
-      },
-    };
+    const mockIdempotencyStore = memoryReturnStore();
 
     const mockRepo: ReturnRepository = {
       async confirmReturnAtomic(params) {
@@ -692,7 +683,12 @@ describe("BE-5: Mocked Return Execution & Idempotency", () => {
     const firstRes = await confirmStaffReturn(
       staffCtx,
       loanId,
-      { returned_by: "KOMTING", projector_condition: "NORMAL", accessories_condition: "COMPLETE" },
+      {
+        confirmed: true,
+        returned_by: "KOMTING",
+        projector_condition: "NORMAL",
+        accessories_condition: "COMPLETE",
+      },
       idempotencyKey,
       "req_idem_1",
       { repository: mockRepo, idempotencyStore: mockIdempotencyStore }
@@ -704,7 +700,12 @@ describe("BE-5: Mocked Return Execution & Idempotency", () => {
     const secondRes = await confirmStaffReturn(
       staffCtx,
       loanId,
-      { returned_by: "KOMTING", projector_condition: "NORMAL", accessories_condition: "COMPLETE" },
+      {
+        confirmed: true,
+        returned_by: "KOMTING",
+        projector_condition: "NORMAL",
+        accessories_condition: "COMPLETE",
+      },
       idempotencyKey,
       "req_idem_2",
       { repository: mockRepo, idempotencyStore: mockIdempotencyStore }
@@ -718,7 +719,7 @@ describe("BE-5: Mocked Return Execution & Idempotency", () => {
         confirmStaffReturn(
           staffCtx,
           loanId,
-          { returned_by: "REPRESENTATIVE", representative_name: "Budi" },
+          { confirmed: true, returned_by: "REPRESENTATIVE", representative_name: "Budi" },
           idempotencyKey,
           "req_idem_3",
           { repository: mockRepo, idempotencyStore: mockIdempotencyStore }
@@ -855,7 +856,8 @@ describe("BE-5: Komting Loan Details & Return Initiation", () => {
       },
       async findQrTokenForLoan() {
         return {
-          tokenHash: "mock-hash",
+          tokenHash: hashQrPayload("original-test-qr"),
+          qrPayload: "original-test-qr",
           expiresAt: new Date(Date.now() + 3600000).toISOString(),
           bookingCode: "BKG-998877",
           projectorName: "Epson Projector",
@@ -868,7 +870,7 @@ describe("BE-5: Komting Loan Details & Return Initiation", () => {
     const initRes = await initiateKomtingReturn(komtingCtx, activeLoanId, { repository: mockRepo });
     assert.equal(initRes.loan_id, activeLoanId);
     assert.equal(initRes.booking_code, "BKG-998877");
-    assert.ok(initRes.qr_payload.includes("BKG-998877"));
+    assert.equal(initRes.qr_payload, "original-test-qr");
 
     // RETURNED loan throws 409
     await assert.rejects(

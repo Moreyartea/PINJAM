@@ -18,6 +18,12 @@ import { createSupabaseBearerClient, createSupabaseServerClient } from "@/lib/su
 
 export interface AuthClientLike {
   auth: {
+    getClaims?(
+      jwt?: string
+    ): Promise<{
+      data: { claims: { sub?: unknown; amr?: unknown } } | null;
+      error: { message: string } | null;
+    }>;
     getUser(jwt?: string): Promise<{
       data: { user: SupabaseAuthIdentity | null };
       error: { message: string } | null;
@@ -58,6 +64,30 @@ export function extractBearerToken(authorizationHeader: string | null): string |
   return match[1];
 }
 
+async function verifiedStaffPasswordTime(
+  client: AuthClientLike,
+  authId: string,
+  jwt?: string
+): Promise<number> {
+  if (!client.auth.getClaims) throw Error("Verified claims required");
+  const { data, error } = await client.auth.getClaims(jwt);
+  if (error || data?.claims.sub !== authId || !Array.isArray(data.claims.amr))
+    throw Error("Verified authentication required");
+  const times = data.claims.amr
+    .filter((e: unknown): e is { method: string; timestamp: number } =>
+      Boolean(
+        e &&
+        typeof e === "object" &&
+        (e as { method?: unknown }).method === "password" &&
+        Number.isSafeInteger((e as { timestamp?: number }).timestamp) &&
+        (e as { timestamp: number }).timestamp >= 0
+      )
+    )
+    .map((e) => e.timestamp);
+  if (!times.length) throw Error("Fresh password authentication required");
+  return Math.max(...times);
+}
+
 function formatSessionExpiry(expiresAtEpochSeconds?: number | null): string | null {
   if (typeof expiresAtEpochSeconds !== "number" || !Number.isFinite(expiresAtEpochSeconds)) {
     return null;
@@ -83,6 +113,7 @@ export async function getServerSessionContext(
   const bearerToken = extractBearerToken(authHeader);
 
   let authUser: SupabaseAuthIdentity | null = null;
+  let verifiedClient: AuthClientLike;
 
   if (bearerToken !== null) {
     if (!bearerToken) {
@@ -90,6 +121,7 @@ export async function getServerSessionContext(
     }
 
     const client = createBearer(bearerToken);
+    verifiedClient = client;
     const { data, error } = await client.auth.getUser(bearerToken);
     if (error || !data.user) {
       return { authenticated: false, reason: "INVALID_SESSION", context: null };
@@ -97,6 +129,7 @@ export async function getServerSessionContext(
     authUser = data.user;
   } else {
     const client = await createServer();
+    verifiedClient = client;
     const { data, error } = await client.auth.getUser();
     if (error) {
       return { authenticated: false, reason: "INVALID_SESSION", context: null };
@@ -118,6 +151,27 @@ export async function getServerSessionContext(
   }
 
   const profileRow = syncResult.profile;
+  if (
+    profileRow.role === "STAFF" &&
+    profileRow.account_status === "ACTIVE" &&
+    (profileRow.staff_access_generation ?? 0) > 0
+  ) {
+    try {
+      const passwordAt = await verifiedStaffPasswordTime(
+        verifiedClient!,
+        authUser!.id,
+        bearerToken ?? undefined
+      );
+      if (
+        !repository.staffSession ||
+        !(await repository.staffSession(profileRow, authUser!.id, passwordAt))
+      )
+        return { authenticated: false, reason: "INVALID_SESSION", context: null };
+    } catch {
+      return { authenticated: false, reason: "INVALID_SESSION", context: null };
+    }
+  }
+
   const assignment =
     profileRow.role === "KOMTING"
       ? await repository.findActiveKomtingAssignment(profileRow.id)
@@ -193,6 +247,21 @@ export async function signInWithEmailPassword(
     });
   }
 
+  if (profileRow.role === "STAFF" && (profileRow.staff_access_generation ?? 0) > 0) {
+    try {
+      if (!repository.staffSession) throw Error("Authorization unavailable");
+      const passwordAt = await verifiedStaffPasswordTime(client, data.user.id);
+      if (!(await repository.staffSession(profileRow, data.user.id, passwordAt)))
+        throw Error("Session rejected");
+    } catch {
+      await client.auth.signOut().catch(() => null);
+      throw new AuthError({
+        status: 401,
+        code: "AUTH_REQUIRED",
+        message: "Login ulang diperlukan untuk akun STAFF ini.",
+      });
+    }
+  }
   const assignment =
     profileRow.role === "KOMTING"
       ? await repository.findActiveKomtingAssignment(profileRow.id)

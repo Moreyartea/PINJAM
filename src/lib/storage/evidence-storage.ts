@@ -1,4 +1,5 @@
 import "server-only";
+import { StorageApiError } from "@supabase/supabase-js";
 
 import { AuthError } from "@/lib/auth/errors";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -53,8 +54,14 @@ function detectImageMimeFromBytes(bytes: Uint8Array): string | null {
   return null;
 }
 
+export class EvidenceUploadRejectedError extends AuthError {}
+
 export interface EvidenceStorageAdapter {
-  uploadEvidencePhoto(params: { loanId: string; file: File }): Promise<{ storageKey: string }>;
+  uploadEvidencePhoto(params: {
+    loanId: string;
+    file: File;
+    storageKey?: string;
+  }): Promise<{ storageKey: string }>;
   createSignedEvidenceUrl(storageKey: string, expiresInSeconds?: number): Promise<string | null>;
   deleteEvidencePhoto(storageKey: string): Promise<void>;
 }
@@ -113,20 +120,37 @@ export function createSupabaseEvidenceStorage(): EvidenceStorageAdapter {
   const bucket = getEvidenceBucketName();
 
   return {
-    async uploadEvidencePhoto({ loanId, file }) {
+    async uploadEvidencePhoto({ loanId, file, storageKey: requestedKey }) {
       const { bytes, contentType, extension } = await validateEvidenceImageFile(file);
       const randomSuffix = crypto.randomUUID();
-      const storageKey = `evidence/${loanId}/${randomSuffix}.${extension}`;
+      const storageKey = requestedKey ?? `evidence/${loanId}/${randomSuffix}.${extension}`;
+      if (
+        requestedKey &&
+        !new RegExp(`^evidence/${loanId}/return-[a-f0-9]{64}\\.${extension}$`).test(requestedKey)
+      ) {
+        throw new AuthError({
+          status: 400,
+          code: "INVALID_REQUEST",
+          message: "Path foto bukti tidak valid.",
+        });
+      }
 
       const { error } = await admin.storage
         .from(bucket)
         .upload(storageKey, bytes, { contentType, upsert: false });
 
       if (error) {
-        throw new AuthError({
+        // Only explicit client rejections prove no upload was committed. Transport
+        // errors/5xx/duplicate responses remain ambiguous and must not release a claim.
+        const Rejection =
+          error instanceof StorageApiError &&
+          [400, 401, 403, 404, 413, 415, 422].includes(error.status)
+            ? EvidenceUploadRejectedError
+            : AuthError;
+        throw new Rejection({
           status: 500,
           code: "STORAGE_UPLOAD_FAILED",
-          message: `Gagal mengunggah foto bukti ke Supabase Storage: ${error.message}`,
+          message: "Gagal mengunggah foto bukti ke Supabase Storage.",
         });
       }
 
@@ -146,7 +170,13 @@ export function createSupabaseEvidenceStorage(): EvidenceStorageAdapter {
 
     async deleteEvidencePhoto(storageKey: string) {
       if (!storageKey || !storageKey.trim()) return;
-      await admin.storage.from(bucket).remove([storageKey.trim()]);
+      const { error } = await admin.storage.from(bucket).remove([storageKey.trim()]);
+      if (error)
+        throw new AuthError({
+          status: 503,
+          code: "STORAGE_CLEANUP_FAILED",
+          message: "Pembersihan foto belum dapat dipastikan.",
+        });
     },
   };
 }

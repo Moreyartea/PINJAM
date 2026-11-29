@@ -75,3 +75,187 @@ npx supabase db push
 ```
 
 > **Catatan:** Jangan menerapkan migration ke database Supabase production/aktif tanpa persetujuan tim dan backup terlebih dahulu.
+
+
+## Draft migration 018 — STAFF invitation provisioning (belum diterapkan)
+
+File: `migrations/20261126000018_staff_invitation_provisioning.sql`.
+
+Menambahkan satu tabel operasi provisioning (RLS aktif, tidak ada akses client anon/authenticated) dan RPC service-role-only `rpc_staff_provisioning`. Reservasi profil STAFF PENDING_VERIFICATION, email/key uniqueness, advisory lock, row lock, lease 3 menit, grant onboarding terhash 15 menit, dan audit ditulis atomik. Tidak mengubah migrasi 001–017 atau akun yang sudah ada. Tidak menyimpan password atau token undangan. PostgreSQL dan Supabase Auth tetap merupakan dua sistem transaksi berbeda.
+
+**Status: DRAFT. Jangan menjalankan file ini tanpa persetujuan eksplisit untuk PINJAM_TESTING.** Unit tests hanya memakai stub dan pemeriksaan statis SQL; belum ada validasi runtime PostgreSQL terhadap migrasi 018.
+
+Setelah persetujuan tersedia, prosedur penerapan testing:
+
+1. Pastikan target project ref tepat `kaflptksvqwcurzacifs`; jangan mengikuti contoh project lain dari laporan historis. Ambil snapshot baseline dan backup sesuai prosedur lingkungan.
+2. Biarkan `PINJAM_STAFF_INVITATIONS_ENABLED=false`. Tinjau SQL 018, urutan migrasi 001–017 yang telah diterapkan, serta RLS/GRANT/revoke dan RPC dengan reviewer.
+3. Terapkan **hanya 018** menggunakan prosedur migrasi yang disetujui, bukan runner runtime lama yang menjalankan ulang migrasi dan seed. Jangan menjalankan test harness live BE-2 atau provisioning akun baseline.
+4. Periksa tabel/fungsi, uniqueness, penolakan akses anon/authenticated, dan audit. Pastikan sembilan assignment baseline dan fixture UAT tetap identik.
+5. Konfigurasikan `STAFF_INVITATION_ORIGIN` sebagai origin tepat (tanpa trailing slash), HTTPS pada production. Konfigurasikan Site URL/redirect allowlist ke callback `/staff/invitation`, template Invite dan Reset Password berfragment sesuai API Contract §5.7, serta pengiriman email Auth/SMTP ke mailbox UAT yang disetujui. Email Auth ini terpisah dari transactional outbox aplikasi.
+6. Setelah konfigurasi dan penerima UAT disetujui, aktifkan feature flag di lingkungan testing dan restart/rebuild sesuai mode server. Pengaktifan flag bukan bagian dari implementasi lokal ini.
+7. Laksanakan UAT bertarget dengan satu mailbox STAFF baru yang disetujui. Jangan menyamakan `.test` fixture lama dengan alamat inbox yang dapat menerima email.
+
+Risiko yang perlu divalidasi di testing: dukungan Auth provider untuk UUID yang ditentukan server dan pengundangan user unconfirmed yang dibuat Admin API; delivery SMTP; masa berlaku token; callback pada browser; concurrency/fencing PostgreSQL aktual. Email bisa dikirim lebih dari sekali pada resend eksplisit atau kegagalan lintas sistem; akun tetap menggunakan UUID tetap dan tidak diadopsi berdasarkan email.
+
+UAT setelah persetujuan live:
+
+- ADMIN undang mailbox baru; verifikasi satu profil pending, satu operasi, satu identitas Auth, audit, dan status UI.
+- Sebelum menerima undangan, login/operasional STAFF harus ditolak.
+- Klik undangan, verifikasi fragment dibuang dan token tidak masuk URL HTTP/log aplikasi; tetapkan password; cek ACTIVE + audit dan login STAFF berhasil.
+- Replay key sama tidak membuat akun baru; perubahan payload pada key sama ditolak; email ADMIN/KOMTING/STAFF existing ditolak tanpa perubahan target.
+- Link kedaluwarsa menampilkan error; resend eksplisit dan recovery onboarding terputus hanya menargetkan operasi yang sama.
+- Simulasikan kegagalan parsial hanya melalui prosedur terkontrol yang disetujui; verifikasi profil tetap pending, retry setelah lease tidak membuat identitas baru.
+- Pastikan baseline/fixture sebelumnya tidak berubah. Fase C edit dan aktivasi/nonaktivasi administratif tetap di luar cakupan.
+
+### Manifest file Fase B (perubahan lokal)
+
+File baru:
+
+```text
+supabase/migrations/20261126000018_staff_invitation_provisioning.sql
+src/lib/staff/staff-invitation-service.ts
+src/lib/staff/staff-invitation-http.ts
+src/app/api/v1/admin/staff/provisioning/route.ts
+src/app/api/v1/admin/staff/provisioning/[operationId]/route.ts
+src/app/api/v1/admin/staff/provisioning/[operationId]/retry/route.ts
+src/app/api/v1/staff-onboarding/accept/route.ts
+src/app/api/v1/staff-onboarding/status/route.ts
+src/app/api/v1/staff-onboarding/complete/route.ts
+src/app/staff/invitation/page.tsx
+src/features/admin/staff-invitation-panel.tsx
+src/features/auth/staff-invitation-view.tsx
+tests/be3/staff-invitation.test.ts
+src/features/admin/__tests__/staff-invitation-panel.test.tsx
+src/features/auth/__tests__/staff-invitation-view.test.tsx
+```
+
+File diperbarui pada Fase B (termasuk file Fase A yang masih untracked):
+
+```text
+.env.example
+API_CONTRACT_PINJAM.md
+package.json
+src/types/domain.ts
+src/lib/supabase/database.types.ts
+src/services/contracts.ts
+src/services/api/api-services.ts
+src/services/mock/mock-services.ts
+src/app/api/v1/admin/staff/route.ts
+src/features/admin/admin-staff-management-view.tsx
+src/features/admin/__tests__/admin-staff-management.test.tsx
+src/services/api/__tests__/admin-staff-api.test.ts
+supabase/README.md
+```
+
+Tidak ada perubahan Fase B pada logika Assignment Komting atau migrasi 001–017. Perubahan lokal dari tahap sebelumnya tetap dipertahankan.
+
+### Validasi lokal Fase B — 28 November 2026
+
+- `npm test`: backend **174/174 PASS** (Auth 19, BE-2 8, BE-3 49, BE-4 47, BE-5 35, BE-6 16); frontend **266/266 PASS**, 37 file.
+- BE-3 mencakup **24 test provisioning baru**, termasuk pending STAFF ditolak pada guard operasional. Frontend mencakup form undangan, retry/idempotency, resend, token kedaluwarsa, penetapan password, dan adapter HTTP.
+- `npm run typecheck`: PASS.
+- `npm run lint`: PASS, 0 error; 6 warning lama di `tests/be6/email-and-outbox.test.ts`.
+- `npm run build`: PASS, 58 halaman statis dihasilkan. Warning konvensi middleware deprecated sudah ada; tidak dimigrasikan dalam Fase B.
+- `git diff --check`: PASS.
+- Pengujian baru menggunakan stub/mocks dan pemeriksaan statis draft SQL. Migrasi tidak dieksekusi; RLS, locking/concurrency PostgreSQL aktual, delivery email dan UAT browser live tetap **NOT TESTED**.
+- Tidak ada koneksi ke database live, akun STAFF live baru, undangan nyata, migrasi, commit/push/merge, atau pergantian branch selama implementasi ini. Feature flag tidak diaktifkan pada `.env.local`.
+
+### Remediasi final draft 018 — 28 November 2026
+
+Keempat temuan pre-migration review ditangani secara terfokus:
+
+1. Guard worker pada COMPLETE/release_complete dan auth_ready/invited/failed menolak parameter lease NULL, stored lease ID/expiry NULL, mismatch, dan expiry aktual. Direct COMPLETE tidak memakai jalan pintas ACTIVE tanpa guard; replay HTTP tetap idempotent melalui claim_complete yang mengembalikan state final.
+2. REVOKE ALL pada tabel baru mencakup service_role sebelum GRANT SELECT/INSERT/UPDATE. Default privilege global 011 tidak diubah; grant EXECUTE RPC tetap service_role-only.
+3. Waktu kontrol status diambil setelah row lock operation dan profile diperoleh. Pemeriksaan expiry dan pembuatan TTL lease memakai clock_timestamp() aktual, termasuk grant expiry onboarding.
+4. Service memeriksa ulang ACTIVE tepat setelah claim, sebelum ensure/send Auth atau transisi lanjutan.
+
+File remediasi: draft 018, `src/lib/staff/staff-invitation-service.ts`, `tests/be3/staff-invitation.test.ts`, serta dokumentasi bagian ini. File regression lokal baru:
+
+- `supabase/tests/staff-provisioning-lease-regression.sql`: 35 kasus RPC (7 kondisi lease × 5 transisi), penolakan direct COMPLETE ACTIVE/NULL, pemeriksaan RLS dan ACL tabel/RPC.
+- `supabase/tests/run-staff-provisioning-local.mjs`: membuat cluster PostgreSQL sementara dengan Unix socket privat dan TCP nonaktif, mengompilasi definisi RPC/table/ACL dari draft ke fixture minimal, lalu menguji juga expiry selama antrean lock operation/profile dan TTL lease sesudah antrean. Runner tidak menerima connection string/live environment, tidak menjalankan migration runner, dan membersihkan cluster miliknya. SQL regression menolak session selain role/marker runner lokal.
+
+Perintah opsional jika instalasi server PostgreSQL lengkap tersedia:
+
+```sh
+node supabase/tests/run-staff-provisioning-local.mjs
+```
+
+Bila perlu, `PINJAM_LOCAL_PG_BIN` dapat menunjuk direktori instalasi server lokal yang berisi postgres, initdb, pg_ctl dan psql. Jangan menggunakan connection URL Supabase. Fixture ini bukan pembuktian integrasi seluruh schema 001–017.
+
+Hasil validasi remediasi:
+
+- Backend terkait provisioning/daftar STAFF/session: **46/46 PASS** (26 invitation, 7 list, 13 session/guard).
+- Frontend relevan: **20/20 PASS**, 5 file.
+- Typecheck: PASS.
+- Lint: 0 error, hanya 6 warning lama pada test outbox.
+- Production build: PASS; warning middleware deprecated tetap di luar lingkup remediasi.
+- git diff --check: PASS.
+- PostgreSQL regression aktual: **NOT TESTED**. Binary server postgres tidak ditemukan; libpq client tersedia. Runner berhenti dengan exit 77 sebelum membuat cluster/koneksi. Unit/static assertions tidak dianggap membuktikan seluruh perilaku PostgreSQL.
+
+Status hasil review source: **GO untuk persetujuan penerapan terkontrol ke PINJAM_TESTING dengan feature flag tetap nonaktif**. Tidak ada migrasi diterapkan atau operasi Auth/email live dilakukan. Verifikasi ACL/RLS dan schema aktual setelah penerapan serta UAT email masih diperlukan sesuai prosedur di atas. Migrasi 001–017 dan seluruh perubahan lokal sebelumnya dipertahankan.
+
+## Draft019 — MOD-14 administrative transaction corrections
+
+`20261126000019_admin_transaction_corrections.sql` is a **draft, not applied**.
+It adds service-role-only context/correction RPCs over existing loan metadata and
+preserves causal lifecycle sequence on descriptive-only loan/inspection edits.
+It does not implement late pickup and does not change migrations001–018.
+
+Local validation only:
+
+```bash
+npm run test:mod14
+npm run test:mod14:sql:local
+```
+
+The SQL runner requires a full local PostgreSQL server installation. Optional
+`PINJAM_LOCAL_PG_BIN` selects its binary directory, never a database URL. It starts
+a fresh private cluster with TCP disabled, a private Unix socket, sanitized child
+environment and no psql startup file. It bootstraps local roles and a stub
+`auth.uid()` solely to compile001–019 with real tables, constraints and triggers;
+then tests ACL, audit, idempotency, rollback, causal order and two-session races.
+It does not connect to Supabase, use TEST_DATABASE_URL, or load application env.
+Exit77 means **SQL NOT TESTED**, not PASS. Node syntax checks do not compile SQL.
+A PostgreSQL installation must include pgcrypto and btree_gist for the baseline.
+No migration may be applied to testing until actual SQL regression and security
+review have passed and separate application approval is given.
+
+## Draft020 — ADMIN late pickup and original QR return
+
+Draft020 depends on001–019 and remains unapplied to Supabase. See
+`LATE_PICKUP_BACKEND_HANDOFF.md` and API contract §9.4–9.5.
+
+```bash
+PINJAM_LOCAL_PG_BIN=/opt/homebrew/opt/postgresql@17/bin npm run test:late-pickup:sql:local
+```
+
+This uses a fresh private local cluster, Unix socket only, TCP disabled, no
+application env/database URL, local auth.uid stub and real001–020 constraints.
+It reruns019 regression and adds late eligibility, original expired-QR return,
+revocation, ACL, actual two-session lock races, and injected audit/outbox/cache
+rollback. It sends no email. The019 runner stays pinned to001–019. No migration
+application to testing/production is part of these commands.
+
+### Draft021 — expiry booking dan midnight availability
+
+Lihat `BOOKING_JOBS_OPERATIONS.md` dan API_CONTRACT§18.1–18.2. Draft021 belum diterapkan remote. FR-020 menggunakan RPC expiry bounded; FR-021 membutuhkan bukti historis state unit pada boundary00.00. Tanpa bukti: NEEDS_ADMIN, tidak membatalkan berdasarkan kondisi saat job terlambat berjalan. Baseline observasi dimulai saat pemasangan, tidak dibackdate.
+
+Regresi lokal penuh001–021: `npm run test:booking-expiry:sql:local`. Runner privat menolak URL/argumen koneksi, menonaktifkan TCP dan tidak memakai environment Supabase. Runner020 dipin001–020 agar draft021 tidak mengubah baseline uji sebelumnya. Scheduler/secret/worker ops belum dipasang; jangan menjalankan entrypoint ops terhadap lingkungan live tanpa persetujuan.
+
+### Draft022 — reminder pickup dan overdue
+
+`20261126000022_booking_loan_reminders.sql` menambah dua RPC producer, tanpa mengubah001–021 atau data baseline. Pickup disetujui30menit sebelum start satu kali, no catch-up sesudah start. Overdue mengikuti PRD7.12: satu pertama ketika ACTIVE melewati estimasi; recurring nonaktif. Reuse outbox/consumer existing, atomic audit marker/dedup. Lihat `REMINDER_JOBS_OPERATIONS.md` dan API_CONTRACT§18.3.
+
+Regresi lokal: `npm run test:reminders:sql:local`; unit: `npm run test:reminders`. Runner021 dipin sampai021 agar draft022 tidak mengubah baseline regression terdahulu. Ops entrypoint kini memuat empat producer, tetapi belum dijalankan/diaktifkan; consumer email tetap terpisah. Tidak ada migration/provider/scheduler remote yang diubah.
+
+### Tahap4C — STAFF dan katalog kelas/periode (draft023/024, lokal)
+
+`npm run test:backend-final:sql:local` membuat cluster PostgreSQL sementara privat dengan Unix socket, TCP nonaktif dan environment koneksi tidak diwariskan. Runner tidak menerima URL/argumen DB. Menerapkan001–024 hanya pada cluster sementara untuk compile/upgrade regression; cluster dihentikan dan dihapus sesudah tes. Jangan menjalankan berkas regression SQL langsung pada database lain.
+
+Draft023 menambah generation/cutoff login STAFF, RPC pengelolaan nama/status, dan gate sesi terverifikasi pada API/RLS. Draft024 menambah katalog mandiri, seed nama historis ke tabel baru, RPC ADMIN serta trigger class ACTIVE. RPC pengajuan KOMTING024 juga menyimpan pengajuan/audit/outbox secara atomik dengan consumer existing; tidak ada fallback REST. Tabel katalog hanya SELECT service_role; writes melalui RPC; anon/authenticated tidak memiliki akses tabel/RPC baru. Tidak ada Auth provider mutation atau pengiriman email.
+
+Pengujian mencakup fingerprint users (kolom lama), assignments/bookings/loans, rollback draft DDL, role/ACL/RLS aktual authenticated, boundary onboarding, MOD13 approval, audit/cache rollback, idempotency/CAS concurrent, status/session locking, class deactivation-vs-submission dua urutan dan duplicate period concurrent. Semua ini bukti lokal, bukan bukti remote. Migrasi001–022 tetap tidak diubah.
+
+Sebelum penerapan testing perlu final SQL review023/024, preflight READ-ONLY target kaflptksvqwcurzacifs, verifikasi riwayat/dependensi001–024 dan fingerprint, lalu persetujuan penerapan terpisah. Draft024 mengambil lock tabel applications/assignments saat seed dan instalasi trigger; pilih jendela maintenance singkat, runner dengan lock/statement timeout serta transaksi atomik. Jika gagal, STOP; jangan otomatis menjalankan ulang SQL lama, reset, seed remote, atau menghapus histori.
+
+Kesiapan dan batasan detail: `BACKEND_FINAL_GAP_CLOSURE_REPORT.md`; kontrak `API_CONTRACT_PINJAM.md` §5.9–5.10. Tidak ada scheduler, provider email atau feature flag yang diaktifkan oleh Tahap4C.

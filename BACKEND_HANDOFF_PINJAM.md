@@ -1,9 +1,9 @@
 # DOKUMEN HANDOFF BACKEND KE FRONTEND — PINJAM
 **Sistem Informasi Peminjaman Proyektor**
 
-- **Versi:** 1.0.0 (Final Backend Handoff)
-- **Tanggal:** 27 November 2026
-- **Status Backend:** Production-Ready & Tested (Migrations 001–017, Unit Tests 154/154 PASS, Live Supabase Tests PASS)
+- **Versi:** 1.1.0 (Handoff Integrasi Development)
+- **Tanggal:** 29 November 2026
+- **Status Backend:** Siap untuk integrasi development berdasarkan pengujian lokal; UAT remote belum selesai dan backend belum dinyatakan siap production.
 - **Timezone Aplikasi:** `Asia/Jakarta` (WIB, UTC+07:00)
 - **Base URL:** `/api/v1` (dibaca dari `process.env.NEXT_PUBLIC_API_BASE_URL` atau konfigurasi client)
 
@@ -27,12 +27,29 @@
 
 ## 1. Ringkasan Eksekutif & Status Kesiapan Backend
 
-Backend PINJAM telah menyelesaikan seluruh sprint BE-1 sampai BE-6 dengan fondasi database PostgreSQL Supabase yang mengimplementasikan Row Level Security (RLS), trigger otomatis, dan transaksi atomik via RPC function:
-- **Migration 001–010:** Skema inti, RLS policies, trigger `append-only` audit log, constraint integritas, dan sequence siklus hidup.
-- **Migration 011–017:** RPC transaksi atomik untuk alur KOMTING, inventaris & jam operasional, booking & pickup, return & denda, serta claiming transactional email outbox (`FOR UPDATE SKIP LOCKED`).
-- **Verifikasi Kualitas:** 154 unit tests lulus, Next.js build optimal, dan seluruh live integration test Supabase pada `PINJAM_TESTING` telah terverifikasi 100%.
+Baseline kebutuhan adalah `PRD_PINJAM_FINAL.md` v2.0.0; kontrak implementasi terbaru adalah `API_CONTRACT_PINJAM.md`. Target pengembangan dan verifikasi database hanya **PINJAM_TESTING** (`kaflptksvqwcurzacifs`). Tidak ada klaim penerapan atau kesiapan production.
 
-Frontend dapat beralih dari mock mode (`NEXT_PUBLIC_USE_MOCK_API=false`) ke real backend dengan menghubungkan HTTP client `apiRequest` ke endpoint-endpoint di bawah ini.
+- **Migrasi 001–024 TESTING: PASS.** Seluruh versi telah diterapkan dan diverifikasi; post-migration inspect menghasilkan `READ_ONLY_SCHEMA_HISTORY_DATA_PASS_THROUGH_24_NO_RESUME`. Rujuk `TESTING_MIGRATION_PREFLIGHT_REPORT.md` untuk bukti dan batas pemeriksaan.
+- **001–017:** Fondasi schema/RLS, audit append-only, lifecycle dan RPC transaksi awal.
+- **018:** Provisioning STAFF melalui undangan dan onboarding.
+- **019–024:** Koreksi transaksi ADMIN, late pickup/QR/return, expiry/midnight booking, reminder pickup/overdue, pengelolaan STAFF, master kelas/periode akademik dan pengajuan KOMTING atomik.
+
+| Cakupan verifikasi | Hasil terakhir | Batas bukti |
+|---|---|---|
+| Backend automated tests | 313/313 PASS | Pengujian lokal; bukan seluruh UAT remote |
+| Frontend automated tests | 278/278 PASS | Pengujian lokal |
+| Regresi return/inspection/maintenance | 58/58 PASS | Bagian dari suite backend, tidak dihitung dua kali |
+| PostgreSQL return terisolasi | 4 kelompok PASS | PostgreSQL nyata lokal; bukan pengujian Storage remote |
+| Typecheck | PASS | Source lokal yang telah diuji |
+| Smoke API READ-ONLY | 12/12 PASS pada cakupan yang diuji | Bukan bukti seluruh endpoint/role atau transaksi mutasi telah UAT PASS |
+
+Hasil di atas berasal dari pengujian dan verifikasi sebelumnya. Finalisasi handoff tidak menjalankan migrasi, UAT remote, consumer, atau pengiriman email ulang.
+
+**Perbaikan return/idempotency lokal selesai.** Konfirmasi eksplisit wajib divalidasi sebelum mutasi; reservasi idempotency persisten dan pengunci per loan mendahului upload. Hash foto memakai isi biner dan path Storage deterministik. Replay sukses tidak menambah return, inspection, audit, atau objek Storage. Hasil upload/RPC/cache yang ambigu dihentikan untuk diagnosis READ-ONLY, tanpa retry mutasi otomatis. Batas atomisitas dan kontrak error dirinci pada §B.5 dan `API_CONTRACT_PINJAM.md` §10.3.
+
+**UAT remote belum selesai. UAT return remote masih BLOCKED.** Consumer/scheduler remote belum terverifikasi nonaktif selama jendela UAT. Sesi STAFF existing, runtime return terbaru, fixture terisolasi beserta baseline yang dilindungi, dan penghentian pemrosesan outbox harus dibuktikan sebelum izin mutasi UAT. Metadata akun STAFF ACTIVE tertaut Auth dan metadata bucket `inspection-evidence` telah PASS pada pemeriksaan READ-ONLY; bukti tersebut tidak menggantikan verifikasi sesi atau pengujian Storage end-to-end.
+
+Frontend dapat mulai integrasi development menggunakan adapter API yang tersedia dan kontrak terbaru. Bagian B mempertahankan inventaris endpoint awal; endpoint tambahan STAFF, master, koreksi, late pickup dan cron harus mengikuti `API_CONTRACT_PINJAM.md`, `LATE_PICKUP_BACKEND_HANDOFF.md`, serta pembaruan Tahap4C di akhir dokumen. Pengujian mutasi tetap memerlukan izin terpisah. **Backend belum dinyatakan siap production.**
 
 ---
 
@@ -635,9 +652,10 @@ Seluruh endpoint menggunakan format response standar:
 #### 37. POST `/api/v1/staff/loans/[loanId]/return`
 - **Deskripsi:** Staff mengonfirmasi pengembalian proyektor, hasil inspeksi fisik & kelengkapan aksesori, disposisi unit, serta penetapan denda (jika ada).
 - **Otorisasi:** Role `STAFF` atau `ADMIN`.
-- **Header Opsional:** `Idempotency-Key: <unique-uuid>`
+- **Header Wajib:** `Idempotency-Key` sepanjang 8–128 karakter `[A-Za-z0-9_-]`, tanpa trim.
 - **Format Payload:** Mendukung `application/json` ATAU `multipart/form-data` (jika mengunggah foto bukti fisik).
 - **Fields:**
+  - `confirmed`: JSON wajib boolean `true`; multipart wajib tepat satu field teks literal `true`.
   - `qr_payload` (string, wajib)
   - `returned_by` (string, wajib: `KOMTING` atau `REPRESENTATIVE`)
   - `representative_name` (string, wajib jika `returned_by === 'REPRESENTATIVE'`)
@@ -651,6 +669,15 @@ Seluruh endpoint menggunakan format response standar:
 - **Aturan Validasi Bisnis:**
   - Jika kondisi unit `DAMAGED`, `unit_disposition` wajib bernilai `MAINTENANCE` dan foto bukti wajib disertakan.
   - Jika kondisi unit `NORMAL` dan aksesori `COMPLETE`, tidak boleh menetapkan `fine_amount > 0`.
+- **Konfirmasi dan idempotency terbaru:**
+  - Konfirmasi hilang/false/salah tipe/duplikat ditolak `400 INVALID_REQUEST` sebelum reservasi/upload/RPC. Validasi field dan isi gambar juga dilakukan sebelum mutasi.
+  - Hash canonical memakai field ternormalisasi, hash QR dan SHA-256 isi foto. Nama file, batas multipart dan generated Storage key tidak menjadi identitas request. Foto JPEG/PNG/WebP maksimum 5 MiB; jangan kirim file sekaligus `evidence_photo_storage_key`.
+  - Request direservasi melalui `idempotency_records`; pengunci `RETURN_LOAN:{loan_id}` mencegah dua key/aktor mengunggah atau mengeksekusi return untuk loan yang sama. Memakai schema yang sudah ada, tanpa migrasi tambahan.
+  - Replay sukses mengembalikan response/ID yang sama tanpa upload atau RPC baru. Perubahan payload/foto dengan key sama menghasilkan `409 IDEMPOTENCY_KEY_REUSED`.
+  - Request identik yang masih berjalan atau hasilnya ambigu menghasilkan `503 RETURN_OUTCOME_UNCERTAIN`; key/aktor lain untuk loan yang sudah diklaim menghasilkan `409 RETURN_ALREADY_CLAIMED`. Periksa READ-ONLY; jangan otomatis mengganti key, menghapus pengunci, atau menghapus foto.
+  - Pada penolakan upload definitif atau exception SQL terpetakan yang membuktikan rollback, cleanup yang berhasil memungkinkan pengunci loan dilepas dan error disimpan. Replay key gagal mempertahankan error; percobaan baru memakai key baru hanya setelah status loan diperiksa.
+  - RPC menjaga atomisitas loan/inspection/fine/audit/outbox; reservasi, Storage, RPC dan cache response adalah tahap terpisah. Timeout, proses mati atau cache gagal setelah RPC dapat memerlukan rekonsiliasi manual. Record return/pengunci tidak direklamasi otomatis.
+  - Sukses return menulis outbox `LOAN_RETURNED`; penambahan antrean bukan bukti email terkirim. Provider console/mock pun dapat mengubah status antrean jika consumer dijalankan. Consumer tidak boleh dipanggil selama jendela UAT yang melarang pemrosesan outbox.
 - **Response Sukses (200 OK):**
   ```json
   {
@@ -886,11 +913,24 @@ Perhatikan catatan ketidaksesuaian antara spesifikasi awal (*early drafts*) dan 
 4. **Pengiriman Email di Lingkungan Produksi:**
    - Backend saat ini mengaktifkan provider `console` atau `mock` secara default. Untuk pengiriman email nyata di lingkungan production, variabel `RESEND_API_KEY` dan `EMAIL_PROVIDER=resend` perlu dikonfigurasi di environment hosting.
 5. **Penyimpanan Berkas (Supabase Storage):**
-   - Bucket `identity-photos` (private) dan `evidence-photos` (private) digunakan untuk menyimpan file KTM dan bukti kerusakan. URL foto yang dikembalikan backend ke frontend berupa signed URL dengan masa kedaluwarsa otomatis.
+   - Foto inspeksi memakai bucket `inspection-evidence` (private; JPEG/PNG/WebP, maksimum 5 MiB sesuai metadata TESTING yang diperiksa). Konfigurasi berkas identitas mengikuti adapter dan environment masing-masing. URL foto berupa signed URL dengan masa kedaluwarsa otomatis; metadata bucket PASS belum membuktikan upload/cleanup end-to-end.
 6. **Trigger Audit Append-Only:**
    - Tabel `public.audit_logs` dilindungi trigger `BEFORE UPDATE OR DELETE` yang melarang manipulasi data audit secara mutlak. Frontend tidak menyediakan fitur edit/delete riwayat audit log.
 
 ---
 
 ## Ringkasan Akhir
-Backend PINJAM telah siap 100% dan terverifikasi untuk menerima integrasi frontend penuh. Frontend developer dapat langsung menggunakan dokumen ini sebagai panduan implementasi definitif.
+Backend dapat digunakan sebagai baseline integrasi development berdasarkan migrasi TESTING 001–024 PASS, backend 313/313 PASS, frontend 278/278 PASS, serta smoke READ-ONLY 12/12 PASS pada cakupan yang diuji. UAT remote belum selesai; UAT return dan consumer/scheduler remote masih menjadi gate. Gunakan `API_CONTRACT_PINJAM.md` sebagai kontrak terkini. Backend belum dinyatakan siap production.
+
+## Pembaruan Tahap4C — kontrak pengelolaan STAFF dan master (2026-11-29)
+
+Bagian ini memperbarui inventaris historis dokumen di atas. Kontrak terbaru tetap `API_CONTRACT_PINJAM.md` §5.9–5.10; bukti lokal `BACKEND_FINAL_GAP_CLOSURE_REPORT.md`. Migrasi023/024 sudah diterapkan dan diverifikasi pada PINJAM_TESTING sebagai bagian001–024 PASS; tidak ada klaim penerapan production.
+
+- STAFF: PATCH `/admin/staff/{id}` hanya full_name+expected_value; POST `/{id}/activate` dan `/{id}/deactivate` hanya reason+confirmed. ADMIN ACTIVE, Idempotency-Key wajib. Status awal pending tidak boleh diaktifkan lewat endpoint ini. Tidak ada edit email/role/ADMIN/Auth provider. Aktivasi kembali membutuhkan password login baru; sesi lama termasuk yang tokennya di-refresh ditolak API/RLS. Frontend harus membersihkan state sesi lokal ketika menerima401 dan mengarahkan ke login; jangan retry mutasi status otomatis.
+- Master: GET/POST `/admin/classes`, PATCH `/admin/classes/{id}`; GET/POST `/admin/academic-periods`, PATCH `/admin/academic-periods/{id}`. Timestamps CAS harus dipertahankan persis. Kelas masih digunakan tidak boleh diganti identitasnya; kelas dengan assignment aktif/pengajuan pending tidak boleh dinonaktifkan. Tidak ada cascade atau DELETE.
+- Selector: GET `/classes` untuk akun ACTIVE, selalu kelas ACTIVE, paginated. Gunakan ini saat mengintegrasikan form pengajuan; teks kelas bebas yang tidak ada di katalog kini ditolak422 CLASS_NOT_ACTIVE. Default frontend/mock baru tidak menyimulasikan sukses mutasi.
+- Periode: code immutable, label/rentang tanggal/status dapat diedit, mandiri tanpa relasi kelas, rollover atau pergantian appointment otomatis. Banyak periode aktif/overlap tidak dilarang karena status hanya metadata katalog.
+- Adapter AdminService/apiServices tersedia dan diuji. Form UI edit/status STAFF, kelas/periode dan selector kelas adalah pekerjaan integrasi frontend berikutnya; UI tersebut belum diklaim selesai oleh Tahap4C backend.
+- Daftar/staff invite/onboarding existing tetap digunakan; flag invitation tidak diubah pada tugas ini. Migrasi001–024 TESTING telah PASS; UAT mutasi berikutnya dan aktivasi scheduler/provider delivery tetap memerlukan persetujuan terpisah.
+
+- Pengajuan KOMTING tetap endpoint multipart existing, tetapi RPC024 kini atomik dengan audit/outbox acknowledgement (template tersedia). Jika503 TRANSACTION_OUTCOME_UNKNOWN, baca status pengajuan, jangan retry otomatis atau meminta upload ulang sebelum hasil dipastikan. Private upload tidak otomatis dihapus pada hasil commit ambigu.

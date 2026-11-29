@@ -16,10 +16,7 @@ if (!process.env.QR_TOKEN_SECRET) {
 
 import { AuthError } from "@/lib/auth/errors";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
-import {
-  getBookingQrToken,
-  type BookingRepository,
-} from "@/lib/bookings/booking-service";
+import { getBookingQrToken, type BookingRepository } from "@/lib/bookings/booking-service";
 import {
   generateDeterministicQrPayload,
   hashQrPayload,
@@ -71,6 +68,7 @@ describe("DEF-003: QR Token Read-Only Retrieval Regression Tests", () => {
     revokedAt?: string | null;
     expiresAt?: string;
     status?: string;
+    latePresentationAllowed?: boolean;
   }) {
     let updateCallCount = 0;
     let createCallCount = 0;
@@ -94,10 +92,12 @@ describe("DEF-003: QR Token Read-Only Retrieval Regression Tests", () => {
       start_time: "09:00:00",
       start_at: "2026-11-28T02:00:00.000Z",
       estimated_return_at: "2026-11-28T04:00:00.000Z",
-      status: (params?.status ?? "CONFIRMED") as "CONFIRMED" | "FULFILLED" | "CANCELLED" | "EXPIRED",
+      status: (params?.status ?? "CONFIRMED") as
+        "CONFIRMED" | "FULFILLED" | "CANCELLED" | "EXPIRED",
       operating_hours_snapshot: {},
       pickup_window_start_at: "2026-11-28T01:30:00.000Z",
-      pickup_window_end_at: params?.expiresAt ?? new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      pickup_window_end_at:
+        params?.expiresAt ?? new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
       cancelled_at: null,
       cancelled_by: null,
       cancel_reason: null,
@@ -127,6 +127,9 @@ describe("DEF-003: QR Token Read-Only Retrieval Regression Tests", () => {
     };
 
     const qrRepo: QrTokenRepository = {
+      async canPresentLateQr() {
+        return params?.latePresentationAllowed === true;
+      },
       async findTokenByBookingId(bkgId: string) {
         if (bkgId !== BOOKING_ID) return null;
         return {
@@ -166,6 +169,20 @@ describe("DEF-003: QR Token Read-Only Retrieval Regression Tests", () => {
     };
   }
 
+  it("presents original EXPIRED QR read-only only when SQL late eligibility allows it", async () => {
+    const store = createMockStore({
+      status: "EXPIRED",
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
+      latePresentationAllowed: true,
+    });
+    const result = await getBookingQrToken(makeKomtingContext(KOMTING_OWNER), BOOKING_ID, {
+      repository: store.bookingRepo,
+      qrRepository: store.qrRepo,
+    });
+    assert.equal(result.qr_payload, store.deterministicPayload);
+    assert.equal(store.getUpdateCallCount(), 0);
+    assert.equal(store.getCreateCallCount(), 0);
+  });
   it("1. GET QR booking yang valid berhasil", async () => {
     const store = createMockStore();
     const ctx = makeKomtingContext(KOMTING_OWNER);

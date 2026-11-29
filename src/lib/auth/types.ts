@@ -65,6 +65,8 @@ export interface RequireAuthenticatedOptions {
 }
 
 export interface AuthUserRepository {
+  staffSession?(user: PublicUserRow, authId: string, passwordAt: number): Promise<boolean>;
+
   findByAuthProviderUserId(authProviderUserId: string): Promise<PublicUserRow | null>;
   linkUnlinkedUserByEmail(
     normalizedEmail: string,

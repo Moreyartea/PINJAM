@@ -9,6 +9,16 @@ export function createSupabaseAuthUserRepository(): AuthUserRepository {
   const admin = createSupabaseAdminClient();
 
   return {
+    async staffSession(user, authId, passwordAt) {
+      const { data, error } = await admin.rpc("rpc_staff_session", {
+        p_user: user.id,
+        p_auth: authId,
+        p_generation: user.staff_access_generation ?? 0,
+        p_password_at: passwordAt,
+      });
+      if (error) throw new Error("Staff session authorization unavailable");
+      return data === true;
+    },
     async findByAuthProviderUserId(authProviderUserId: string): Promise<PublicUserRow | null> {
       const { data, error } = await admin
         .from("users")

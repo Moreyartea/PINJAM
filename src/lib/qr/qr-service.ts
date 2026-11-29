@@ -43,10 +43,9 @@ export interface QrTokenRepository {
     pickup_used_at: string | null;
   } | null>;
 
-  findCachedPayloadByBookingId?(
-    bookingId: string,
-    komtingId?: string
-  ): Promise<string | null>;
+  canPresentLateQr?(bookingId: string, actor: string): Promise<boolean>;
+  hasActiveLoanBinding?(loanId: string, bookingId: string): Promise<boolean>;
+  findCachedPayloadByBookingId?(bookingId: string, komtingId?: string): Promise<string | null>;
 
   createTokenForBooking(params: {
     bookingId: string;
@@ -65,6 +64,7 @@ export interface QrTokenRepository {
     booking_id: string;
     loan_id: string | null;
     token_hash: string;
+    scope?: string;
     expires_at: string;
     pickup_used_at: string | null;
     return_used_at: string | null;
@@ -95,6 +95,24 @@ export function createSupabaseQrRepository(): QrTokenRepository {
   const admin = createSupabaseAdminClient();
 
   return {
+    async canPresentLateQr(bookingId, actor) {
+      const { data, error } = await admin.rpc("rpc_komting_late_qr_presentation", {
+        p_booking_id: bookingId,
+        p_actor: actor,
+      });
+      if (error) return false;
+      return data === true;
+    },
+    async hasActiveLoanBinding(loanId, bookingId) {
+      const { data, error } = await admin
+        .from("loans")
+        .select("id")
+        .eq("id", loanId)
+        .eq("booking_id", bookingId)
+        .eq("status", "ACTIVE")
+        .maybeSingle();
+      return !error && Boolean(data);
+    },
     async findTokenByBookingId(bookingId: string) {
       const { data, error } = await admin
         .from("qr_tokens")
@@ -165,7 +183,7 @@ export function createSupabaseQrRepository(): QrTokenRepository {
       const { data: qr, error: qrErr } = await admin
         .from("qr_tokens")
         .select(
-          "id, booking_id, loan_id, token_hash, expires_at, pickup_used_at, return_used_at, revoked_at"
+          "id, booking_id, loan_id, token_hash, scope, expires_at, pickup_used_at, return_used_at, revoked_at"
         )
         .eq("token_hash", tokenHash)
         .maybeSingle();
@@ -252,7 +270,10 @@ export async function validateScannedQr(
   const now = Date.now();
   const expiresAtMs = new Date(tokenDetails.expires_at).getTime();
 
-  if (tokenDetails.revoked_at || now > expiresAtMs) {
+  if (
+    tokenDetails.revoked_at ||
+    (action === "PICKUP" && (!Number.isFinite(expiresAtMs) || now > expiresAtMs))
+  ) {
     throw new AuthError({
       status: 422,
       code: "QR_EXPIRED",
@@ -291,6 +312,23 @@ export async function validateScannedQr(
         status: 409,
         code: "QR_ACTION_MISMATCH",
         message: "Token QR sudah selesai digunakan untuk return.",
+      });
+    }
+    if (!["RETURN", "PICKUP_AND_RETURN"].includes(tokenDetails.scope ?? "")) {
+      throw new AuthError({
+        status: 409,
+        code: "QR_ACTION_MISMATCH",
+        message: "Scope QR tidak mengizinkan return.",
+      });
+    }
+    if (
+      !tokenDetails.loan_id ||
+      !(await repository.hasActiveLoanBinding?.(tokenDetails.loan_id, tokenDetails.booking_id))
+    ) {
+      throw new AuthError({
+        status: 409,
+        code: "LOAN_NOT_ACTIVE",
+        message: "QR tidak terikat pada loan ACTIVE yang sesuai.",
       });
     }
   }

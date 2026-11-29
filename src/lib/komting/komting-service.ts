@@ -8,9 +8,25 @@ import {
   createSupabaseIdentityStorageAdapter,
   type IdentityStorageAdapter,
 } from "@/lib/storage/identity-storage";
+import { mapManagementError } from "@/lib/admin/management-http";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { KomtingApplicationRow } from "@/lib/supabase/database.types";
-import type { ApplicationStatus, KomtingApplication } from "@/types/domain";
+import type {
+  AdminAssignmentActiveBookingSummary,
+  AdminAssignmentActiveLoanSummary,
+  AdminAssignmentClassHistoryItem,
+  AdminKomtingAssignmentDetail,
+  AdminKomtingAssignmentListItem,
+  ApplicationStatus,
+  AssignmentStatus,
+  KomtingApplication,
+} from "@/types/domain";
+
+const VALID_ASSIGNMENT_STATUSES = new Set<AssignmentStatus>([
+  "ACTIVE",
+  "INACTIVE",
+  "REPLACED",
+]);
 
 const VALID_APPLICATION_STATUSES = new Set<ApplicationStatus>([
   "PENDING_EMAIL_VERIFICATION",
@@ -49,6 +65,7 @@ export interface KomtingApplicationListItem extends KomtingApplication {
 }
 
 export interface KomtingWorkflowRepository {
+  isActiveClass?(name:string):Promise<boolean>;
   hasActiveAssignmentForUser(userId: string): Promise<boolean>;
   hasActiveAssignmentForClass(className: string): Promise<boolean>;
   hasActiveApplicationForUser(userId: string): Promise<boolean>;
@@ -105,6 +122,19 @@ export interface KomtingWorkflowRepository {
     reason: string;
     requestId: string;
   }): Promise<{ success: boolean }>;
+  listAssignments(params: {
+    status?: AssignmentStatus;
+    className?: string;
+    search?: string;
+    page: number;
+    pageSize: number;
+    sortBy: string;
+    sortOrder: "asc" | "desc";
+  }): Promise<{
+    items: AdminKomtingAssignmentListItem[];
+    totalItems: number;
+  }>;
+  getAssignmentDetailById(assignmentId: string): Promise<AdminKomtingAssignmentDetail | null>;
 }
 
 export interface KomtingServiceDeps {
@@ -131,6 +161,7 @@ function mapApplicationRow(
 }
 
 function mapDatabaseErrorToAuthError(error: { code?: string; message: string }): AuthError {
+  if(error.message.includes('PINJAM_ERR:CLASS_NOT_ACTIVE')) return new AuthError({status:422,code:'CLASS_NOT_ACTIVE',message:'Kelas tidak tersedia atau sedang nonaktif.'});
   const msg = error.message;
 
   if (msg.includes("PINJAM_ERR:APPLICATION_NOT_FOUND")) {
@@ -221,10 +252,15 @@ function mapDatabaseErrorToAuthError(error: { code?: string; message: string }):
   });
 }
 
-export function createSupabaseKomtingWorkflowRepository(): KomtingWorkflowRepository {
-  const admin = createSupabaseAdminClient();
+export function createSupabaseKomtingWorkflowRepository(admin = createSupabaseAdminClient()): KomtingWorkflowRepository {
 
   return {
+    async isActiveClass(name){
+      const literal=name.trim().replace(/[\\%_]/g,"\\$&");
+      const {data,error}=await admin.from("classes").select("id,status").ilike("name",literal).maybeSingle();
+      if(error)throw new AuthError({status:503,code:"TRANSACTION_SERVICE_UNAVAILABLE",message:"Katalog kelas belum tersedia."});
+      return data?.status==="ACTIVE";
+    },
     async hasActiveAssignmentForUser(userId) {
       const { data, error } = await admin
         .from("komting_assignments")
@@ -261,63 +297,15 @@ export function createSupabaseKomtingWorkflowRepository(): KomtingWorkflowReposi
       return Boolean(data);
     },
 
-    async createApplication({
-      userId,
-      recipientEmail,
-      studentId,
-      className,
-      identityPhotoStorageKey,
-      applicationType,
-      requestId,
-    }) {
-      const { data, error } = await admin
-        .from("komting_applications")
-        .insert({
-          user_id: userId,
-          student_id: studentId,
-          class_name: className,
-          identity_photo_storage_key: identityPhotoStorageKey,
-          application_type: applicationType,
-          status: "PENDING_VERIFICATION",
-        })
-        .select("*")
-        .single();
-
-      if (error || !data) {
-        throw mapDatabaseErrorToAuthError(error ?? { message: "Insert application failed" });
+    async createApplication({userId,studentId,className,identityPhotoStorageKey,requestId}) {
+      const {data,error}=await admin.rpc("rpc_komting_submit_application",{p_user:userId,p_student:studentId,p_class:className,p_photo:identityPhotoStorageKey,p_request:requestId}).abortSignal(AbortSignal.timeout(15000)).then(result=>result,()=>{throw new AuthError({status:503,code:"TRANSACTION_OUTCOME_UNKNOWN",message:"Periksa status pengajuan sebelum mencoba kembali."});});
+      if(error){
+        if(!error.code)throw new AuthError({status:503,code:"TRANSACTION_OUTCOME_UNKNOWN",message:"Hasil pengajuan belum dapat dipastikan. Periksa status pengajuan sebelum mencoba kembali."});
+        if(["PGRST202","42883","42P01","42703","55P03","57014","40P01","40001"].includes(error.code)||error.message.includes("PINJAM_MANAGEMENT:"))mapManagementError(error);
+        throw mapDatabaseErrorToAuthError(error);
       }
-
-      await admin.from("audit_logs").insert({
-        actor_user_id: userId,
-        actor_role: "KOMTING",
-        actor_source: "API",
-        action: "KOMTING_APPLICATION_SUBMITTED",
-        entity_type: "KOMTING_APPLICATION",
-        entity_id: data.id,
-        after_data: {
-          class_name: data.class_name,
-          application_type: data.application_type,
-          status: data.status,
-        },
-        request_id: requestId,
-      });
-
-      try {
-        await admin.from("email_outbox").insert({
-          event_type: "KOMTING_APPLICATION_SUBMITTED",
-          recipient: recipientEmail,
-          payload: {
-            application_id: data.id,
-            class_name: data.class_name,
-            application_type: data.application_type,
-          },
-          deduplication_key: `komting-app-submitted:${data.id}`,
-        });
-      } catch {
-        // Non-fatal: email outbox enqueue failure must not fail an already committed submission
-      }
-
-      return data;
+      if(!data||typeof data!=="object"||Array.isArray(data)||typeof data.id!=="string")throw new AuthError({status:503,code:"TRANSACTION_OUTCOME_UNKNOWN",message:"Periksa status pengajuan sebelum mencoba kembali."});
+      return data as unknown as KomtingApplicationRow;
     },
 
     async getLatestApplicationForUser(userId) {
@@ -458,6 +446,252 @@ export function createSupabaseKomtingWorkflowRepository(): KomtingWorkflowReposi
       const parsed = data as { success?: boolean } | null;
       return { success: Boolean(parsed?.success ?? true) };
     },
+
+    async listAssignments({ status, className, search, page, pageSize, sortBy, sortOrder }) {
+      const from = (page - 1) * pageSize;
+      const to = from + pageSize - 1;
+
+      let matchingUserIds: string[] | null = null;
+      if (search) {
+        const { data: matchedUsers } = await admin
+          .from("users")
+          .select("id")
+          .or(`full_name.ilike.%${search}%,email.ilike.%${search}%`);
+        matchingUserIds = (matchedUsers ?? []).map((u) => u.id);
+      }
+
+      let query = admin
+        .from("komting_assignments")
+        .select("*", { count: "exact" });
+
+      if (status) {
+        query = query.eq("status", status);
+      }
+
+      if (className) {
+        query = query.ilike("class_name", `%${className}%`);
+      }
+
+      if (search) {
+        if (matchingUserIds && matchingUserIds.length > 0) {
+          query = query.or(
+            `class_name.ilike.%${search}%,user_id.in.(${matchingUserIds.join(",")})`
+          );
+        } else {
+          query = query.ilike("class_name", `%${search}%`);
+        }
+      }
+
+      const validSortBy = ["started_at", "created_at", "class_name", "status"].includes(sortBy)
+        ? sortBy
+        : "started_at";
+
+      query = query
+        .order(validSortBy, { ascending: sortOrder === "asc" })
+        .range(from, to);
+
+      const { data, count, error } = await query;
+      if (error) throw mapDatabaseErrorToAuthError(error);
+
+      const rows = data ?? [];
+      const totalItems = count ?? 0;
+      if (rows.length === 0) {
+        return { items: [], totalItems };
+      }
+
+      const userIds = Array.from(new Set(rows.map((r) => r.user_id)));
+
+      const usersMap = new Map<string, { fullName: string; email: string }>();
+      const { data: userRows } = await admin
+        .from("users")
+        .select("id, full_name, email")
+        .in("id", userIds);
+      for (const u of userRows ?? []) {
+        usersMap.set(u.id, { fullName: u.full_name, email: u.email });
+      }
+
+      const studentIdMap = new Map<string, string | null>();
+      const { data: appRows } = await admin
+        .from("komting_applications")
+        .select("user_id, student_id, submitted_at")
+        .in("user_id", userIds)
+        .eq("status", "APPROVED")
+        .order("submitted_at", { ascending: false });
+      for (const app of appRows ?? []) {
+        if (!studentIdMap.has(app.user_id) && app.student_id) {
+          studentIdMap.set(app.user_id, app.student_id);
+        }
+      }
+
+      const activeLoansCountMap = new Map<string, number>();
+      const { data: loanRows } = await admin
+        .from("loans")
+        .select("id, komting_id")
+        .in("komting_id", userIds)
+        .eq("status", "ACTIVE");
+      for (const l of loanRows ?? []) {
+        activeLoansCountMap.set(l.komting_id, (activeLoansCountMap.get(l.komting_id) ?? 0) + 1);
+      }
+
+      const activeBookingsCountMap = new Map<string, number>();
+      const { data: bookingRows } = await admin
+        .from("bookings")
+        .select("id, komting_id")
+        .in("komting_id", userIds)
+        .eq("status", "CONFIRMED");
+      for (const b of bookingRows ?? []) {
+        activeBookingsCountMap.set(b.komting_id, (activeBookingsCountMap.get(b.komting_id) ?? 0) + 1);
+      }
+
+      const items: AdminKomtingAssignmentListItem[] = rows.map((r) => {
+        const user = usersMap.get(r.user_id);
+        return {
+          id: r.id,
+          user_id: r.user_id,
+          user_name: user?.fullName ?? "",
+          user_email: user?.email ?? "",
+          student_id: studentIdMap.get(r.user_id) ?? null,
+          class_name: r.class_name,
+          status: r.status as AssignmentStatus,
+          started_at: r.started_at,
+          ended_at: r.ended_at,
+          end_reason: r.end_reason,
+          active_loans_count: activeLoansCountMap.get(r.user_id) ?? 0,
+          active_bookings_count: activeBookingsCountMap.get(r.user_id) ?? 0,
+          created_at: r.created_at,
+        };
+      });
+
+      return { items, totalItems };
+    },
+
+    async getAssignmentDetailById(assignmentId) {
+      const { data: assign, error } = await admin
+        .from("komting_assignments")
+        .select("*")
+        .eq("id", assignmentId)
+        .maybeSingle();
+
+      if (error) throw mapDatabaseErrorToAuthError(error);
+      if (!assign) return null;
+
+      const { data: userRow } = await admin
+        .from("users")
+        .select("id, full_name, email, role, account_status")
+        .eq("id", assign.user_id)
+        .maybeSingle();
+
+      const { data: appRow } = await admin
+        .from("komting_applications")
+        .select("student_id")
+        .eq("user_id", assign.user_id)
+        .eq("status", "APPROVED")
+        .order("submitted_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const adminIds = [assign.created_by, assign.ended_by].filter(Boolean) as string[];
+      const adminMap = new Map<string, { id: string; full_name: string }>();
+      if (adminIds.length > 0) {
+        const { data: adminRows } = await admin
+          .from("users")
+          .select("id, full_name")
+          .in("id", adminIds);
+        for (const a of adminRows ?? []) {
+          adminMap.set(a.id, { id: a.id, full_name: a.full_name });
+        }
+      }
+
+      type LoanRowWithProjector = {
+        id: string;
+        picked_up_at: string;
+        status: string;
+        projectors: { id: string; asset_code: string; name: string } | null;
+      };
+
+      const { data: loanRows } = await admin
+        .from("loans")
+        .select("id, picked_up_at, status, projectors(id, asset_code, name)")
+        .eq("komting_id", assign.user_id)
+        .eq("status", "ACTIVE");
+
+      const activeLoans: AdminAssignmentActiveLoanSummary[] = (
+        (loanRows as unknown as LoanRowWithProjector[]) ?? []
+      ).map((l) => ({
+        id: l.id,
+        asset_code: l.projectors?.asset_code ?? "-",
+        projector_name: l.projectors?.name ?? "-",
+        borrowed_at: l.picked_up_at,
+        due_at: l.picked_up_at,
+        status: l.status,
+      }));
+
+      const { data: bookingRows } = await admin
+        .from("bookings")
+        .select("id, booking_date, start_time, status")
+        .eq("komting_id", assign.user_id)
+        .eq("status", "CONFIRMED")
+        .order("booking_date", { ascending: true });
+
+      const activeBookings: AdminAssignmentActiveBookingSummary[] = (bookingRows ?? []).map((b) => ({
+        id: b.id,
+        booking_date: b.booking_date,
+        start_time: b.start_time,
+        status: b.status,
+      }));
+
+      const { data: historyRows } = await admin
+        .from("komting_assignments")
+        .select("id, user_id, status, started_at, ended_at, end_reason")
+        .ilike("class_name", assign.class_name.trim())
+        .order("started_at", { ascending: false });
+
+      const historyUserIds = Array.from(new Set((historyRows ?? []).map((h) => h.user_id)));
+      const historyUserMap = new Map<string, string>();
+      if (historyUserIds.length > 0) {
+        const { data: historyUsers } = await admin
+          .from("users")
+          .select("id, full_name")
+          .in("id", historyUserIds);
+        for (const hu of historyUsers ?? []) {
+          historyUserMap.set(hu.id, hu.full_name);
+        }
+      }
+
+      const classHistory: AdminAssignmentClassHistoryItem[] = (historyRows ?? []).map((h) => ({
+        id: h.id,
+        user_id: h.user_id,
+        user_name: historyUserMap.get(h.user_id) ?? "",
+        status: h.status as AssignmentStatus,
+        started_at: h.started_at,
+        ended_at: h.ended_at,
+        end_reason: h.end_reason,
+      }));
+
+      return {
+        id: assign.id,
+        class_name: assign.class_name,
+        status: assign.status as AssignmentStatus,
+        started_at: assign.started_at,
+        ended_at: assign.ended_at,
+        end_reason: assign.end_reason,
+        user: {
+          id: userRow?.id ?? assign.user_id,
+          full_name: userRow?.full_name ?? "",
+          email: userRow?.email ?? "",
+          student_id: appRow?.student_id ?? null,
+          role: userRow?.role ?? "KOMTING",
+          account_status: userRow?.account_status ?? "ACTIVE",
+        },
+        created_by: assign.created_by ? adminMap.get(assign.created_by) ?? null : null,
+        ended_by: assign.ended_by ? adminMap.get(assign.ended_by) ?? null : null,
+        active_loans: activeLoans,
+        active_bookings: activeBookings,
+        class_history: classHistory,
+        created_at: assign.created_at,
+        updated_at: assign.updated_at,
+      };
+    },
   };
 }
 
@@ -528,6 +762,7 @@ export async function submitKomtingApplication(
     });
   }
 
+  if(repository.isActiveClass && !await repository.isActiveClass(className)) throw new AuthError({status:422,code:"CLASS_NOT_ACTIVE",message:"Kelas tidak tersedia atau sedang nonaktif."});
   const classAlreadyHasKomting = await repository.hasActiveAssignmentForClass(className);
   const applicationType = classAlreadyHasKomting ? "REPLACEMENT" : "NEW";
 
@@ -553,7 +788,8 @@ export async function submitKomtingApplication(
       submitted_at: created.submitted_at,
     };
   } catch (error) {
-    await storage.deleteIdentityPhoto(uploaded.storageKey).catch(() => null);
+    if (!(error instanceof AuthError && error.code === "TRANSACTION_OUTCOME_UNKNOWN"))
+      await storage.deleteIdentityPhoto(uploaded.storageKey).catch(() => null);
     throw error;
   }
 }
@@ -784,4 +1020,74 @@ export async function deactivateKomtingAssignment(
     reason,
     requestId,
   });
+}
+
+export async function listAdminKomtingAssignments(
+  requestUrl: string,
+  deps: KomtingServiceDeps = {}
+): Promise<{ items: AdminKomtingAssignmentListItem[]; pagination: PaginationMeta }> {
+  const repository = deps.repository ?? createSupabaseKomtingWorkflowRepository();
+  const parsed = parseListQuery(requestUrl, {
+    allowedSortBy: ["started_at", "created_at", "class_name", "status"],
+    defaultSortBy: "started_at",
+  });
+
+  const rawStatus = parsed.searchParams.get("status")?.trim() ?? "";
+  let statusFilter: AssignmentStatus | undefined;
+
+  if (rawStatus && rawStatus !== "ALL") {
+    if (!VALID_ASSIGNMENT_STATUSES.has(rawStatus as AssignmentStatus)) {
+      throw new AuthError({
+        status: 400,
+        code: "INVALID_REQUEST",
+        message: "Filter status penugasan tidak valid.",
+        details: [{ field: "status", reason: "INVALID_ENUM" }],
+      });
+    }
+    statusFilter = rawStatus as AssignmentStatus;
+  }
+
+  const rawClassName = parsed.searchParams.get("class_name")?.trim() || undefined;
+  const rawSearch = parsed.searchParams.get("search")?.trim() || undefined;
+
+  const { items, totalItems } = await repository.listAssignments({
+    status: statusFilter,
+    className: rawClassName,
+    search: rawSearch,
+    page: parsed.page,
+    pageSize: parsed.pageSize,
+    sortBy: parsed.sortBy,
+    sortOrder: parsed.sortOrder,
+  });
+
+  const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / parsed.pageSize);
+
+  return {
+    items,
+    pagination: {
+      page: parsed.page,
+      page_size: parsed.pageSize,
+      total_items: totalItems,
+      total_pages: totalPages,
+    },
+  };
+}
+
+export async function getAdminKomtingAssignmentDetail(
+  assignmentIdParam: string,
+  deps: KomtingServiceDeps = {}
+): Promise<AdminKomtingAssignmentDetail> {
+  const assignmentId = parseUuidParam(assignmentIdParam, "assignment_id");
+  const repository = deps.repository ?? createSupabaseKomtingWorkflowRepository();
+
+  const found = await repository.getAssignmentDetailById(assignmentId);
+  if (!found) {
+    throw new AuthError({
+      status: 404,
+      code: "ASSIGNMENT_NOT_FOUND",
+      message: `Penugasan komting dengan ID ${assignmentId} tidak ditemukan.`,
+    });
+  }
+
+  return found;
 }
