@@ -29,9 +29,23 @@ interface SubmissionSuccess {
   submitted_at: string;
 }
 
-export function RegisterApplicationForm() {
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
+export interface RegisterApplicationFormProps {
+  statusHref?: string;
+  initialName?: string;
+  initialEmail?: string;
+  classes?: { id: string; name: string }[];
+  submit?: (data: FormData) => Promise<{ data: SubmissionSuccess }>;
+}
+
+export function RegisterApplicationForm({
+  initialName = "",
+  initialEmail = "",
+  classes,
+  submit,
+  statusHref = "/application/status",
+}: RegisterApplicationFormProps = {}) {
+  const [fullName, setFullName] = useState(initialName);
+  const [email, setEmail] = useState(initialEmail);
   const [studentId, setStudentId] = useState("");
   const [className, setClassName] = useState("");
   const [identityPhoto, setIdentityPhoto] = useState<File | null>(null);
@@ -106,7 +120,7 @@ export function RegisterApplicationForm() {
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
-      const response = await services.application.submitApplication(formData);
+      const response = await (submit ?? services.application.submitApplication)(formData);
       setSubmitted(response.data);
     } catch (err) {
       const normalized = normalizeUnknownError(err);
@@ -163,7 +177,7 @@ export function RegisterApplicationForm() {
             )}
           </CardContent>
           <CardFooter className="justify-between">
-            <Link href="/application/status">
+            <Link href={statusHref}>
               <Button variant="primary" size="sm">
                 Lihat Status Pengajuan
               </Button>
@@ -245,22 +259,44 @@ export function RegisterApplicationForm() {
                 disabled={isSubmitting}
               />
 
-              <Input
-                id="reg-class-name"
-                name="class_name"
-                label="Kelas"
-                placeholder="Contoh: IF-01"
-                required
-                value={className}
-                onChange={(e) => {
-                  setClassName(e.target.value);
-                  if (fieldErrors.className)
-                    setFieldErrors((prev) => ({ ...prev, className: undefined }));
-                }}
-                hint="Jika kelas sudah punya komting aktif, pengajuan otomatis menjadi pergantian."
-                error={fieldErrors.className}
-                disabled={isSubmitting}
-              />
+              {classes ? (
+                <label className="grid gap-2" htmlFor="reg-class-name">
+                  Kelas aktif
+                  <select
+                    id="reg-class-name"
+                    required
+                    value={className}
+                    disabled={isSubmitting}
+                    onChange={(event) => setClassName(event.target.value)}
+                    className="rounded border p-3"
+                  >
+                    <option value="">Pilih kelas</option>
+                    {classes.map((item) => (
+                      <option key={item.id} value={item.name}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                  {classes.length === 0 && <span>Belum ada kelas aktif. Hubungi ADMIN.</span>}
+                </label>
+              ) : (
+                <Input
+                  id="reg-class-name"
+                  name="class_name"
+                  label="Kelas"
+                  placeholder="Contoh: IF-01"
+                  required
+                  value={className}
+                  onChange={(e) => {
+                    setClassName(e.target.value);
+                    if (fieldErrors.className)
+                      setFieldErrors((prev) => ({ ...prev, className: undefined }));
+                  }}
+                  hint="Jika kelas sudah punya komting aktif, pengajuan otomatis menjadi pergantian."
+                  error={fieldErrors.className}
+                  disabled={isSubmitting}
+                />
+              )}
             </div>
 
             <Input

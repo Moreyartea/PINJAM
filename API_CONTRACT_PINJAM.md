@@ -1994,3 +1994,8 @@ Kontrak dianggap siap dipakai untuk implementasi ketika:
 | Versi | Tanggal | Perubahan |
 |---|---|---|
 | 1.0.0 | 26 November 2026 | Draft awal API contract berdasarkan PRD PINJAM Final |
+
+
+### Addendum — Registrasi calon KOMTING (draft025, additive)
+
+Kontrak dan alur keamanan: [KOMTING_REGISTRATION_IMPLEMENTATION.md](KOMTING_REGISTRATION_IMPLEMENTATION.md). Endpoint `/komting/registration`, `/profile`, `/classes`, dan `/application` khusus calon dengan email terverifikasi; endpoint operasional existing tetap mensyaratkan ACTIVE. Profil calon PENDING_VERIFICATION hingga persetujuan ADMIN. Draft belum diterapkan remote.
