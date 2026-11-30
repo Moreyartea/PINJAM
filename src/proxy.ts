@@ -1,8 +1,6 @@
 import type { NextRequest } from "next/server";
 import { rateLimitedProxy } from "@/lib/rate-limit/gateway";
-import { logLoginIngressProbe } from "@/lib/rate-limit/ingress-probe";
 export async function proxy(request: NextRequest) {
-  logLoginIngressProbe(request);
   return rateLimitedProxy(request);
 }
 
