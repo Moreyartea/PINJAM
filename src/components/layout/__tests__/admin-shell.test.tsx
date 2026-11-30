@@ -71,7 +71,7 @@ describe("AdminShell & Role Navigation", () => {
     expect(screen.getByText("Operasional STAFF")).toBeInTheDocument();
     expect(screen.getByText("ADMIN")).toBeInTheDocument();
     expect(screen.getAllByText("Parsial")).toHaveLength(1);
-    expect(screen.getAllByText("Segera")).toHaveLength(1);
+    expect(screen.queryByText("Segera")).not.toBeInTheDocument();
   });
 
   it("keeps StaffShell isolated without ADMIN routes", () => {

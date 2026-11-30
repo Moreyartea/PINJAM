@@ -15,7 +15,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { label: "Maintenance Unit", href: "/admin/maintenance" },
   { label: "Jam Operasional", href: "/admin/operating-hours" },
   { label: "Audit Log", href: "/admin/audit-logs" },
-  { label: "Koreksi Transaksi", href: "/admin/corrections", badge: "Segera" },
+  { label: "Koreksi Transaksi", href: "/admin/corrections" },
   { label: "Operasional STAFF", href: "/staff", badge: "STAFF" },
 ];
 
