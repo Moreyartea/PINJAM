@@ -36,6 +36,9 @@ describe("AppShell Accessibility & Responsive Drawer", () => {
     expect(activeLinks.length).toBeGreaterThan(0);
     expect(activeLinks[0]).toHaveAttribute("aria-current", "page");
 
+    expect(screen.getAllByRole("link", { current: "page" })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+
     const inactiveLinks = screen.getAllByRole("link", { name: "Riwayat Peminjaman" });
     expect(inactiveLinks[0]).not.toHaveAttribute("aria-current");
   });
@@ -70,6 +73,7 @@ describe("AppShell Accessibility & Responsive Drawer", () => {
     // Drawer should be closed and body overflow reset
     expect(screen.queryByRole("dialog", { name: /menu navigasi/i })).not.toBeInTheDocument();
     expect(document.body.style.overflow).toBe("");
+    expect(menuButton).toHaveFocus();
   });
 
   it("closes mobile drawer when clicking the close button", () => {

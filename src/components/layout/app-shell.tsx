@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { getActiveNavIndex } from "@/components/layout/active-navigation";
 import { Badge } from "@/components/ui/badge";
 import { MenuIcon, XIcon } from "@/components/ui/icons";
 import { env } from "@/lib/config/env";
@@ -55,10 +56,12 @@ function SidebarNavList({
   pathname: string;
   onNavigate?: () => void;
 }) {
+  const activeIndex = getActiveNavIndex(items, pathname);
+
   return (
     <nav aria-label="Navigasi utama" className="flex flex-col gap-1.5">
-      {items.map((item) => {
-        const isActive = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+      {items.map((item, index) => {
+        const isActive = index === activeIndex;
 
         return (
           <Link
