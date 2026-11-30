@@ -15,7 +15,8 @@ if (!process.env.CRON_SECRET) {
   process.env.CRON_SECRET = "test-cron-secret-12345";
 }
 
-import { GET, POST, handleGet, handlePost } from "@/app/api/v1/cron/email-outbox/route";
+import { GET, POST } from "@/app/api/v1/cron/email-outbox/route";
+import { handleGet, handlePost } from "@/app/api/v1/cron/email-outbox/handler";
 import { calculateBackoffMs, processOutboxBatch } from "@/lib/email/outbox-service";
 import { MockEmailProvider } from "@/lib/email/providers/mock-provider";
 import { ResendEmailProvider } from "@/lib/email/providers/resend-provider";

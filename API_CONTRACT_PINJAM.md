@@ -1449,6 +1449,10 @@ Request:
 
 Hanya STAFF/ADMIN yang berwenang dapat menyatakan unit layak digunakan. Backend harus memastikan unit tidak sedang memiliki loan aktif sebelum mengubahnya menjadi `AVAILABLE`.
 
+**Implementasi atomik draft026 (belum diterapkan remote):** start/complete masing-masing menggunakan satu RPC, termasuk audit. Saat start atau return menghasilkan MAINTENANCE, booking CONFIRMED dengan pickup window atau estimasi pengembalian yang belum berakhir dibatalkan, QR dicabut, dan BOOKING_CANCELLED masuk outbox dalam transaksi yang sama. FULFILLED/terminal tidak diubah. Return AVAILABLE mempertahankan booking mendatang. Bentuk request/response existing tetap sama.
+
+Konflik lock409 `TRANSACTION_CONFLICT` membatalkan seluruh operasi. RPC belum tersedia503 `TRANSACTION_SERVICE_UNAVAILABLE` tanpa fallback REST DML; hasil transport/timeout maintenance ambigu503 `TRANSACTION_OUTCOME_UNKNOWN` wajib diperiksa melalui endpoint baca sebelum mencoba kembali. Tidak ada retry otomatis. Maintenance tidak menambah kewajiban Idempotency-Key; return tetap memakai kontrak idempotency existing. Detail: [MAINTENANCE_ATOMIC_IMPLEMENTATION.md](MAINTENANCE_ATOMIC_IMPLEMENTATION.md).
+
 ### 11.4 Pengelolaan unit oleh ADMIN
 
 ```http
@@ -1458,6 +1462,10 @@ POST /api/v1/admin/projectors/{projector_id}/deactivate
 ```
 
 Field dan aturan perubahan harus dibatasi pada data inventaris yang diizinkan. Perubahan status fisik tidak boleh melewati validasi transaksi aktif.
+
+**Draft027 — FR-008/FR-024 (belum diterapkan remote):** create dan edit proyektor masing-masing memakai satu RPC service-only. Pemeriksaan ADMIN ACTIVE diulang dan dikunci di SQL; perubahan inventaris dan audit PROJECTOR_CREATED/PROJECTOR_UPDATED commit bersama. Jika audit gagal, perubahan row dan observasi fisik yang terkait rollback. PATCH mengunci row sebelum membaca before_data; field yang tidak dikirim dipertahankan.
+
+Path, body, DTO, allowlist, normalisasi dan validasi existing tetap sama; tidak ada CAS, reason atau Idempotency-Key baru. Duplicate asset tetap409 INVALID_REQUEST, unit tidak ditemukan404 PROJECTOR_NOT_FOUND. Konflik PostgreSQL409 TRANSACTION_CONFLICT; RPC belum tersedia503 TRANSACTION_SERVICE_UNAVAILABLE tanpa fallback REST. Respons kosong/transport/timeout ambigu503 TRANSACTION_OUTCOME_UNKNOWN: periksa daftar/detail dan audit sebelum mencoba kembali; jangan retry otomatis. Detail: [INVENTORY_ATOMIC_AUDIT_IMPLEMENTATION.md](INVENTORY_ATOMIC_AUDIT_IMPLEMENTATION.md).
 
 ---
 
@@ -1968,7 +1976,7 @@ Poin-poin berikut belum dijabarkan cukup rinci oleh PRD untuk menjadi aturan tek
 7. **File policy:** batas ukuran, MIME type, retensi, dan siapa yang dapat melihat bukti return.
 8. **Koreksi ADMIN — keputusan ditutup untuk Tahap1:** UUID loan dan tiga field metadata pada §13.3. Koreksi lifecycle/hasil inspeksi di luar allowlist tetap memerlukan use case baru; late pickup tidak termasuk endpoint corrections.
 9. **Notifikasi aplikasi:** apakah perlu inbox internal selain email.
-10. **Kebijakan rate limit:** khususnya login, upload, QR validation, dan endpoint publik.
+10. **Kebijakan rate limit — baseline TESTING disetujui:** login 10/menit/IP tepercaya; onboarding tanpa sesi 5/10 menit/IP tepercaya; registrasi/upload 5/10 menit/pengguna; mutasi sensitif 30/menit/pengguna; QR 60/menit/pengguna; undangan/retry STAFF 3/15 menit/ADMIN; worker terotorisasi 6/menit/endpoint. Implementasi fixed window terdistribusi PostgreSQL, cakupan endpoint, penggabungan kuota, dan prasyarat deployment dijelaskan pada [RATE_LIMITING_IMPLEMENTATION.md](RATE_LIMITING_IMPLEMENTATION.md). Penolakan kuota aplikasi menghasilkan HTTP 429 `RATE_LIMITED` dengan envelope standar dan `Retry-After` dari waktu database. Request yang lolos gate mengonsumsi kuota sebelum validasi bisnis, termasuk retry/idempotent replay; jika salah satu kuota gabungan habis, tidak ada kuota yang ditambah. Kegagalan/config limiter tidak tersedia menghasilkan 503 `RATE_LIMIT_UNAVAILABLE`, tanpa fallback allow. Sumber IP dipilih eksplisit di server: ingress Vercel yang telah direview dan dicocokkan dengan project/deployment, atau ingress signed existing; IP tanpa trust boundary tersebut ditolak. Mode Vercel tidak membutuhkan signature atau proxy secret khusus; kontrol dan konfigurasi kuota Supabase Auth tetap diperlukan untuk panggilan SDK langsung yang melewati origin aplikasi. 429 provider diteruskan tanpa menebak `Retry-After`. Tidak ada perubahan request/response sukses bisnis.
 
 Sebelum poin-poin tersebut diputuskan, implementasi harus mengikuti aturan eksplisit PRD dan tidak mengarang perilaku baru.
 
@@ -1994,3 +2002,8 @@ Kontrak dianggap siap dipakai untuk implementasi ketika:
 | Versi | Tanggal | Perubahan |
 |---|---|---|
 | 1.0.0 | 26 November 2026 | Draft awal API contract berdasarkan PRD PINJAM Final |
+
+
+### Addendum — Registrasi calon KOMTING (draft025, additive)
+
+Kontrak dan alur keamanan: [KOMTING_REGISTRATION_IMPLEMENTATION.md](KOMTING_REGISTRATION_IMPLEMENTATION.md). Endpoint `/komting/registration`, `/profile`, `/classes`, dan `/application` khusus calon dengan email terverifikasi; endpoint operasional existing tetap mensyaratkan ACTIVE. Profil calon PENDING_VERIFICATION hingga persetujuan ADMIN. Draft belum diterapkan remote.

@@ -250,7 +250,7 @@ describe("E2E Skenario KOMTING", () => {
 
       expect(await screen.findByText("Buat Booking Proyektor")).toBeInTheDocument();
       await user.selectOptions(screen.getByLabelText(/Tanggal Booking/i), tomorrowDate);
-      expect(await screen.findByText(/08:00 WIB/)).toBeInTheDocument();
+      expect((await screen.findAllByText(/08:00 WIB/))[0]).toBeInTheDocument();
 
       // Submit booking with "Kirim Booking"
       await user.click(screen.getByRole("button", { name: /Kirim Booking/i }));

@@ -163,6 +163,7 @@ function mapApplicationRow(
 function mapDatabaseErrorToAuthError(error: { code?: string; message: string }): AuthError {
   if(error.message.includes('PINJAM_ERR:CLASS_NOT_ACTIVE')) return new AuthError({status:422,code:'CLASS_NOT_ACTIVE',message:'Kelas tidak tersedia atau sedang nonaktif.'});
   const msg = error.message;
+  if (msg.includes("PINJAM_ERR:EMAIL_NOT_VERIFIED")) return new AuthError({status:403,code:"EMAIL_NOT_VERIFIED",message:"Email harus diverifikasi sebelum pengajuan."});
 
   if (msg.includes("PINJAM_ERR:APPLICATION_NOT_FOUND")) {
     return new AuthError({
@@ -252,7 +253,7 @@ function mapDatabaseErrorToAuthError(error: { code?: string; message: string }):
   });
 }
 
-export function createSupabaseKomtingWorkflowRepository(admin = createSupabaseAdminClient()): KomtingWorkflowRepository {
+export function createSupabaseKomtingWorkflowRepository(admin = createSupabaseAdminClient(), applicationRpc: "rpc_komting_submit_application" | "rpc_komting_registration_application" = "rpc_komting_submit_application"): KomtingWorkflowRepository {
 
   return {
     async isActiveClass(name){
@@ -298,7 +299,7 @@ export function createSupabaseKomtingWorkflowRepository(admin = createSupabaseAd
     },
 
     async createApplication({userId,studentId,className,identityPhotoStorageKey,requestId}) {
-      const {data,error}=await admin.rpc("rpc_komting_submit_application",{p_user:userId,p_student:studentId,p_class:className,p_photo:identityPhotoStorageKey,p_request:requestId}).abortSignal(AbortSignal.timeout(15000)).then(result=>result,()=>{throw new AuthError({status:503,code:"TRANSACTION_OUTCOME_UNKNOWN",message:"Periksa status pengajuan sebelum mencoba kembali."});});
+      const {data,error}=await admin.rpc(applicationRpc,{p_user:userId,p_student:studentId,p_class:className,p_photo:identityPhotoStorageKey,p_request:requestId}).abortSignal(AbortSignal.timeout(15000)).then(result=>result,()=>{throw new AuthError({status:503,code:"TRANSACTION_OUTCOME_UNKNOWN",message:"Periksa status pengajuan sebelum mencoba kembali."});});
       if(error){
         if(!error.code)throw new AuthError({status:503,code:"TRANSACTION_OUTCOME_UNKNOWN",message:"Hasil pengajuan belum dapat dipastikan. Periksa status pengajuan sebelum mencoba kembali."});
         if(["PGRST202","42883","42P01","42703","55P03","57014","40P01","40001"].includes(error.code)||error.message.includes("PINJAM_MANAGEMENT:"))mapManagementError(error);
