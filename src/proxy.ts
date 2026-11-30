@@ -1,12 +1,12 @@
 import type { NextRequest } from "next/server";
-import { updateSupabaseSession } from "@/lib/supabase/middleware";
-
-export async function middleware(request: NextRequest) {
-  return updateSupabaseSession(request);
+import { rateLimitedProxy } from "@/lib/rate-limit/gateway";
+export async function proxy(request: NextRequest) {
+  return rateLimitedProxy(request);
 }
 
 export const config = {
   matcher: [
+    "/api/v1/:path*",
     /*
      * Refresh SSR session cookies on non-static routes.
      * Excludes Next.js internals and common static asset extensions.

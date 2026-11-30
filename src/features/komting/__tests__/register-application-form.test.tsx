@@ -20,6 +20,19 @@ describe("RegisterApplicationForm", () => {
     vi.clearAllMocks();
   });
 
+  it("uses the supplied active class catalog instead of a free-text class input", () => {
+    render(
+      <RegisterApplicationForm
+        classes={[{ id: "class-1", name: "IF-ACTIVE" }]}
+        initialName="Candidate"
+        initialEmail="candidate@example.test"
+      />
+    );
+    expect(screen.getByRole("combobox", { name: /Kelas aktif/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "IF-ACTIVE" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Nama Lengkap/)).toHaveValue("Candidate");
+  });
+
   it("shows validation errors when required fields and photo are missing", async () => {
     const user = userEvent.setup();
     render(<RegisterApplicationForm />);

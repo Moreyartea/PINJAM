@@ -11,7 +11,7 @@ if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-service-role-key";
 }
 
-import { GET as adminAuditLogsRoute } from "@/app/api/v1/admin/audit-logs/route";
+import { handleGet as adminAuditLogsRoute } from "@/app/api/v1/admin/audit-logs/handler";
 import { GET as adminAuditLogDetailRoute } from "@/app/api/v1/admin/audit-logs/[id]/route";
 import { AuthError } from "@/lib/auth/errors";
 import type { AuthClientLike, SessionDependencies } from "@/lib/auth/session";

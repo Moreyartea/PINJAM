@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getPublicSupabaseConfig, isValidHttpUrl } from "@/lib/config/env";
@@ -7,7 +8,9 @@ import type { Database } from "@/lib/supabase/database.types";
  * Refreshes Supabase SSR auth cookies safely in Next.js middleware without
  * bypassing server-side role/account_status validation on API routes.
  */
-export async function updateSupabaseSession(request: NextRequest): Promise<NextResponse> {
+export async function updateSupabaseSessionWithIdentity(
+  request: NextRequest
+): Promise<{ response: NextResponse; authId: string | null; authRateLimited?: boolean }> {
   const response = NextResponse.next({
     request: {
       headers: request.headers,
@@ -22,11 +25,25 @@ export async function updateSupabaseSession(request: NextRequest): Promise<NextR
 
   // Allow baseline static/mock pages to render if Supabase env is not yet configured.
   if (!isValidHttpUrl(rawUrl) || !rawAnon) {
-    return response;
+    return { response, authId: null };
   }
 
   const { url, anonKey } = getPublicSupabaseConfig();
   let mutableResponse = response;
+  const authorization = request.headers.get("authorization");
+  if (authorization !== null) {
+    const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+    if (!match) return { response, authId: null };
+    const client = createClient<Database>(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const result = await client.auth.getUser(match[1]).catch(() => null);
+    return {
+      response,
+      authId: result && !result.error ? (result.data.user?.id ?? null) : null,
+      authRateLimited: result?.error?.status === 429,
+    };
+  }
 
   const supabase = createServerClient<Database>(url, anonKey, {
     cookies: {
@@ -52,7 +69,15 @@ export async function updateSupabaseSession(request: NextRequest): Promise<NextR
   });
 
   // Calling getUser() validates/refreshes the token with Supabase Auth server.
-  await supabase.auth.getUser().catch(() => null);
+  const result = await supabase.auth.getUser().catch(() => null);
 
-  return mutableResponse;
+  return {
+    response: mutableResponse,
+    authId: result && !result.error ? (result.data.user?.id ?? null) : null,
+    authRateLimited: result?.error?.status === 429,
+  };
+}
+
+export async function updateSupabaseSession(request: NextRequest): Promise<NextResponse> {
+  return (await updateSupabaseSessionWithIdentity(request)).response;
 }

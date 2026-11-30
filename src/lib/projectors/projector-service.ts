@@ -153,9 +153,82 @@ function mapProjectorDbError(error: { code?: string; message: string }): AuthErr
   });
 }
 
-export function createSupabaseProjectorRepository(): ProjectorRepository {
-  const admin = createSupabaseAdminClient();
+function inventoryUnknown(): AuthError {
+  return new AuthError({
+    status: 503,
+    code: "TRANSACTION_OUTCOME_UNKNOWN",
+    message:
+      "Hasil inventaris belum dapat dipastikan. Periksa daftar/detail proyektor sebelum mencoba kembali; jangan ulang otomatis.",
+  });
+}
+function decodeInventoryRpc(
+  data: unknown,
+  error: { code?: string; message: string } | null
+): ProjectorRow {
+  if (error) {
+    if (error.message.includes("PINJAM_INVENTORY:FORBIDDEN"))
+      throw new AuthError({
+        status: 403,
+        code: "FORBIDDEN",
+        message: "ADMIN aktif diperlukan untuk mengelola inventaris.",
+      });
+    if (error.message.includes("PINJAM_INVENTORY:INVALID_REQUEST"))
+      throw new AuthError({
+        status: 422,
+        code: "INVALID_REQUEST",
+        message: "Data inventaris tidak valid.",
+      });
+    if (["55P03", "40P01", "40001"].includes(error.code ?? ""))
+      throw new AuthError({
+        status: 409,
+        code: "TRANSACTION_CONFLICT",
+        message: "Inventaris sedang diproses. Periksa status sebelum mencoba kembali.",
+      });
+    if (["PGRST202", "42883", "42P01", "42703"].includes(error.code ?? ""))
+      throw new AuthError({
+        status: 503,
+        code: "TRANSACTION_SERVICE_UNAVAILABLE",
+        message: "RPC inventaris belum tersedia.",
+      });
+    if (!error.code || error.code === "57014") throw inventoryUnknown();
+    if (error.code === "23505" && !error.message.includes("uq_projectors_asset_code_lower"))
+      throw new AuthError({
+        status: 500,
+        code: "INTERNAL_ERROR",
+        message: "Transaksi inventaris gagal diselesaikan.",
+      });
+    throw mapProjectorDbError(error);
+  }
+  if (
+    !data ||
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    !("id" in data) ||
+    typeof data.id !== "string" ||
+    !("asset_code" in data) ||
+    typeof data.asset_code !== "string" ||
+    !("name" in data) ||
+    typeof data.name !== "string" ||
+    !("physical_status" in data) ||
+    !VALID_PHYSICAL_STATUSES.has(data.physical_status as ProjectorPhysicalStatus) ||
+    !("is_active" in data) ||
+    typeof data.is_active !== "boolean"
+  )
+    throw inventoryUnknown();
+  return data as ProjectorRow;
+}
+function assertInventoryAdmin(context: AuthenticatedUserContext): void {
+  if (context.user.role !== "ADMIN" || context.user.account_status !== "ACTIVE")
+    throw new AuthError({
+      status: 403,
+      code: "FORBIDDEN",
+      message: "ADMIN aktif diperlukan untuk mengelola inventaris.",
+    });
+}
 
+export function createSupabaseProjectorRepository(
+  admin = createSupabaseAdminClient()
+): ProjectorRepository {
   return {
     async listProjectors({ physicalStatus, isActive, page, pageSize, sortBy, sortOrder }) {
       const from = (page - 1) * pageSize;
@@ -217,87 +290,42 @@ export function createSupabaseProjectorRepository(): ProjectorRepository {
       };
     },
 
-    async createProjector({ assetCode, name, brand, model, actorUserId, actorRole, requestId }) {
+    async createProjector({ assetCode, name, brand, model, actorUserId, requestId }) {
       const { data, error } = await admin
-        .from("projectors")
-        .insert({
-          asset_code: assetCode,
-          name,
-          brand,
-          model,
-          physical_status: "AVAILABLE",
-          is_active: true,
+        .rpc("rpc_admin_create_projector", {
+          p_actor: actorUserId,
+          p_asset_code: assetCode,
+          p_name: name,
+          p_brand: brand,
+          p_model: model,
+          p_request: requestId,
         })
-        .select("*")
-        .single();
-
-      if (error || !data) {
-        throw mapProjectorDbError(error ?? { message: "Failed to create projector" });
-      }
-
-      await admin.from("audit_logs").insert({
-        actor_user_id: actorUserId,
-        actor_role: actorRole,
-        actor_source: "API",
-        action: "PROJECTOR_CREATED",
-        entity_type: "PROJECTOR",
-        entity_id: data.id,
-        after_data: {
-          asset_code: data.asset_code,
-          name: data.name,
-          brand: data.brand,
-          model: data.model,
-          physical_status: data.physical_status,
-          is_active: data.is_active,
-        },
-        request_id: requestId,
-      });
-
-      return data;
+        .abortSignal(AbortSignal.timeout(15000))
+        .then(
+          (r) => r,
+          () => {
+            throw inventoryUnknown();
+          }
+        );
+      return decodeInventoryRpc(data, error);
     },
 
-    async updateProjector({ projectorId, patch, actorUserId, actorRole, requestId }) {
-      const { data: existing, error: fetchErr } = await admin
-        .from("projectors")
-        .select("*")
-        .eq("id", projectorId)
-        .maybeSingle();
-
-      if (fetchErr) throw mapProjectorDbError(fetchErr);
-      if (!existing) return null;
-
-      const { data: updated, error: updateErr } = await admin
-        .from("projectors")
-        .update(patch)
-        .eq("id", projectorId)
-        .select("*")
-        .single();
-
-      if (updateErr || !updated) {
-        throw mapProjectorDbError(updateErr ?? { message: "Failed to update projector" });
-      }
-
-      await admin.from("audit_logs").insert({
-        actor_user_id: actorUserId,
-        actor_role: actorRole,
-        actor_source: "API",
-        action: "PROJECTOR_UPDATED",
-        entity_type: "PROJECTOR",
-        entity_id: updated.id,
-        before_data: {
-          name: existing.name,
-          brand: existing.brand,
-          model: existing.model,
-        },
-        after_data: {
-          name: updated.name,
-          brand: updated.brand,
-          model: updated.model,
-        },
-        request_id: requestId,
-      });
-
-      return updated;
+    async updateProjector({ projectorId, patch, actorUserId, requestId }) {
+      const { data, error } = await admin
+        .rpc("rpc_admin_update_projector", {
+          p_projector: projectorId,
+          p_actor: actorUserId,
+          p_patch: patch,
+          p_request: requestId,
+        })
+        .abortSignal(AbortSignal.timeout(15000))
+        .then(
+          (r) => r,
+          () => {
+            throw inventoryUnknown();
+          }
+        );
+      return decodeInventoryRpc(data, error);
     },
 
     async deactivateProjectorAtomic({ projectorId, adminUserId, reason, requestId }) {
@@ -436,6 +464,7 @@ export async function createProjector(
   requestId: string,
   deps: ProjectorServiceDeps = {}
 ): Promise<StaffProjectorView> {
+  assertInventoryAdmin(adminContext);
   const record = parseJsonObject(rawBody);
   const disallowed = Object.keys(record).filter((k) => !CREATE_ALLOWED_FIELDS.has(k));
   if (disallowed.length > 0) {
@@ -503,6 +532,7 @@ export async function updateProjector(
   requestId: string,
   deps: ProjectorServiceDeps = {}
 ): Promise<StaffProjectorView> {
+  assertInventoryAdmin(adminContext);
   const projectorId = parseUuidParam(projectorIdParam, "projector_id");
   const record = parseJsonObject(rawBody);
 

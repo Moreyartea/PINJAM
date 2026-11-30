@@ -1,4 +1,4 @@
-import { RegisterApplicationForm } from "@/features/komting/register-application-form";
+import { KomtingRegistrationFlow } from "@/features/komting/komting-registration-flow";
 
 export default function RegisterPage() {
   return (
@@ -6,7 +6,7 @@ export default function RegisterPage() {
       id="main-content"
       className="min-h-screen flex items-center justify-center p-4 sm:py-10 bg-[var(--color-bg)]"
     >
-      <RegisterApplicationForm />
+      <KomtingRegistrationFlow />
     </main>
   );
 }

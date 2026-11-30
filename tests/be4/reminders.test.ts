@@ -7,7 +7,7 @@ import {
   enqueueReminderBatch,
   type ReminderResult,
 } from "@/lib/bookings/reminder-service";
-import { handlePost } from "@/app/api/v1/cron/loan-overdue-reminders/route";
+import { handlePost } from "@/app/api/v1/cron/loan-overdue-reminders/handler";
 import { renderEmail } from "@/lib/email/templates";
 const secret = "offline-secret";
 const result: ReminderResult = {
@@ -214,7 +214,7 @@ for (const eventType of ["LOAN_OVERDUE_REMINDER", "BOOKING_PICKUP_REMINDER"] as 
     assert.equal(item.status, "SENT");
   });
 
-import { handlePost as pickupPost } from "@/app/api/v1/cron/booking-pickup-reminders/route";
+import { handlePost as pickupPost } from "@/app/api/v1/cron/booking-pickup-reminders/handler";
 describe("approved pickup reminder", () => {
   it("uses pickup-only server route and cannot override30-minute policy", async () => {
     let calls = 0;

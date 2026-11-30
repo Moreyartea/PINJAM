@@ -33,7 +33,7 @@ export interface AuthClientLike {
         user: SupabaseAuthIdentity | null;
         session: { expires_at?: number | null } | null;
       };
-      error: { message: string } | null;
+      error: { message: string; status?: number } | null;
     }>;
     signOut(): Promise<{ error: { message: string } | null }>;
   };
@@ -219,6 +219,14 @@ export async function signInWithEmailPassword(
   const client = await createServer();
 
   const { data, error } = await client.auth.signInWithPassword({ email, password });
+  // Preserve the provider's enforced quota; do not mislabel throttling as bad credentials.
+  if (error?.status === 429) {
+    throw new AuthError({
+      status: 429,
+      code: "RATE_LIMITED",
+      message: "Terlalu banyak percobaan autentikasi. Silakan tunggu sebelum mencoba kembali.",
+    });
+  }
   if (error || !data.user || !data.session) {
     throw new AuthError({
       status: 401,

@@ -126,9 +126,9 @@ export function VerifyEmailView() {
               Ke Halaman Login
             </Button>
           </Link>
-          <Link href="/application/status">
+          <Link href="/register">
             <Button variant="outline" size="sm">
-              Cek Status Pengajuan
+              Lanjutkan Pendaftaran KOMTING
             </Button>
           </Link>
         </CardFooter>
