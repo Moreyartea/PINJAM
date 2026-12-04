@@ -1,0 +1,95 @@
+{
+  "documentationDate": "2026-12-01",
+  "evidenceType": "LOG-HIST",
+  "executedDuringThisDocumentationTask": false,
+  "integrationCommit": "1123ef5c690c9adee09d7e7a377ff4228dc1ffa2",
+  "commitAssociation": "Recorded integration workflow; the raw logs do not independently attest the Git SHA.",
+  "frontend": {
+    "passed": 410,
+    "failed": 0,
+    "testFiles": 51,
+    "startedAtUtc": "2026-11-30T15:59:22.107000+00:00",
+    "startedAtWib": "2026-11-30T22:59:22.107000+07:00",
+    "subsetsDoNotAddToTotal": {
+      "route_boundaries": {
+        "passed": 14,
+        "failed": 0
+      },
+      "role_navigation": {
+        "passed": 31,
+        "failed": 0
+      },
+      "mod14_ui": {
+        "passed": 37,
+        "failed": 0
+      },
+      "home_redirect": {
+        "passed": 14,
+        "failed": 0
+      },
+      "mod14_api_adapter": {
+        "passed": 3,
+        "failed": 0
+      }
+    }
+  },
+  "backend": {
+    "tests": 378,
+    "pass": 378,
+    "fail": 0,
+    "skipped": 0,
+    "commandGroups": 12,
+    "executionTimestampInRawLog": null
+  },
+  "typecheck": {
+    "reportedOutcome": "PASS",
+    "logContainsTscInvocation": true,
+    "historicalExitCodeEvidence": "Prior integration execution record; not rerun in this task."
+  },
+  "build": {
+    "bundler": "Webpack",
+    "reportedOutcome": "PASS",
+    "typescriptFinished": true,
+    "staticPagesCompleted": 70,
+    "workerBundleOrDeploymentVerified": false
+  },
+  "lint": {
+    "errors": 0,
+    "warnings": 6,
+    "reportedOutcome": "PASS_WITH_EXISTING_WARNINGS"
+  },
+  "rawLogFilesNotBundled": {
+    "frontend": {
+      "filename": "pinjam-fullstack-mod14-frontend.json",
+      "sha256": "88b9679add36dca8860706182cb710093d297189fdd879e0017abf574b3d1465"
+    },
+    "backend": {
+      "filename": "pinjam-fullstack-mod14-backend.log",
+      "sha256": "fa3f2378466ce0ceb8c364feeec75958b16417a2684af4628bc2c81eec373414"
+    },
+    "build": {
+      "filename": "pinjam-fullstack-mod14-build.log",
+      "sha256": "816a697f22bc9f1a47350d9d18b90d9eda0001001dcf82f31ef93e39a4d27055"
+    },
+    "typecheck": {
+      "filename": "pinjam-fullstack-mod14-typecheck.log",
+      "sha256": "991f61639271510401afc9d7e5df795cafa82589a7b9126db097d6b246c23dc9"
+    },
+    "lint": {
+      "filename": "pinjam-fullstack-mod14-lint.log",
+      "sha256": "0e8214cdd474b7d93d2124293aa3338ecba431729ae3ea7ae6e6a884e88433d1"
+    }
+  },
+  "manualMod14": {
+    "evidenceType": "REPORTED_MANUAL",
+    "passedObservations": 6,
+    "executedAt": null,
+    "reportedOn": "2026-12-01",
+    "screenshotsBundled": 0
+  },
+  "limits": [
+    "No UAT or automated tests rerun in this task.",
+    "No raw logs, credentials or private fixture identifiers bundled.",
+    "Automated tests are not proof of complete live UAT."
+  ]
+}
